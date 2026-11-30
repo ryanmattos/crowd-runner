@@ -26,7 +26,7 @@ export class ResultScene extends Phaser.Scene {
   }
 
   create(): void {
-    const { count, won, multiplier, coins, xp, peak, crits, jackpots } = this.result;
+    const { count, won, multiplier, coins, xp, peak, crits, jackpots, roadCoins } = this.result;
     const cx = GAME_WIDTH / 2;
     const reward = coins;
 
@@ -55,9 +55,10 @@ export class ResultScene extends Phaser.Scene {
     // Run highlights: the numbers worth bragging about.
     const bits = [`PEAK ${fmt(peak)}`];
     if (crits) bits.push(`${crits} CRIT${crits > 1 ? 'S' : ''}`);
+    if (roadCoins) bits.push(`${fmt(roadCoins)} ROAD COINS`);
     if (jackpots) bits.push(`${jackpots} JACKPOT${jackpots > 1 ? 'S' : ''}!`);
     this.add
-      .text(cx, 430, bits.join('  ·  '), { fontFamily: FONT, fontSize: '24px', color: jackpots ? '#ffd23f' : '#c9b8ff' })
+      .text(cx, 430, bits.join('  ·  '), { fontFamily: FONT, fontSize: '21px', color: jackpots ? '#ffd23f' : '#c9b8ff', align: 'center', wordWrap: { width: 500 } })
       .setOrigin(0.5);
 
     this.xpBar(485, xp);

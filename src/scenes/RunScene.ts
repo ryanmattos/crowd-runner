@@ -8,16 +8,27 @@ import {
   type EnemyDef,
   type GateDef,
   type GateRowDef,
+  type BlackHoleDef,
+  type CoinDef,
   type HoleDef,
+  type IceDef,
+  type LaserDef,
+  type LavaDef,
   type LevelDef,
+  type MeteorDef,
   type SawDef,
+  type SpinnerDef,
 } from '../run/levelGen';
+import { biomeOf, EVENTS } from '../run/biomes';
+import { BiomeView } from '../run/BiomeView';
 import {
+  coinMultiplier,
   critChance,
   critPower,
   lossCoins,
   lossXp,
   playerLevelOf,
+  roadCoinValue,
   rollMystery,
   skinById,
   startCrowd,
@@ -56,6 +67,8 @@ export interface RunResult {
   peak: number;
   crits: number;
   jackpots: number;
+  /** Coins picked up on the road (GOLD RUSH), already included in `coins`. */
+  roadCoins: number;
 }
 
 const ROAD_LEFT = 50;
@@ -63,6 +76,9 @@ const ROAD_RIGHT = GAME_WIDTH - 50;
 const ROAD_W = ROAD_RIGHT - ROAD_LEFT;
 const PLAYER_Y = GAME_HEIGHT - 220;
 const SPEED = 320; // px / s
+const FRENZY_SPEED = 1.3;
+const METEOR_LEAD = 560; // track px before impact that a meteor starts falling
+const METEOR_R = 58;
 const LADDER_SPEED = 240;
 const MAX_VISIBLE = 150;
 const ENEMY_MAX_VISIBLE = 60;
@@ -102,6 +118,37 @@ interface Saw {
   x: number;
 }
 
+interface Laser {
+  def: LaserDef;
+  gapX: number;
+  left: Phaser.GameObjects.Rectangle;
+  right: Phaser.GameObjects.Rectangle;
+  posts: Phaser.GameObjects.Image[];
+}
+
+interface Spinner {
+  def: SpinnerDef;
+  sprite: Phaser.GameObjects.Image;
+}
+
+interface BlackHole {
+  def: BlackHoleDef;
+  sprite: Phaser.GameObjects.Image;
+}
+
+interface RoadCoin {
+  def: CoinDef;
+  sprite: Phaser.GameObjects.Image;
+  done: boolean;
+}
+
+interface Meteor {
+  def: MeteorDef;
+  rock: Phaser.GameObjects.Image;
+  ring: Phaser.GameObjects.Image;
+  done: boolean;
+}
+
 interface Enemy {
   def: EnemyDef;
   count: number;
@@ -120,6 +167,7 @@ interface Step {
 }
 
 type Phase = 'run' | 'battle' | 'ladder' | 'over';
+type KillHow = 'pop' | 'fall' | 'burn' | 'zap';
 
 export class RunScene extends Phaser.Scene {
   private level!: LevelDef;
@@ -141,10 +189,21 @@ export class RunScene extends Phaser.Scene {
   private counterText!: Phaser.GameObjects.Text;
 
   private scrollers: Scroller[] = [];
-  private stripes: Phaser.GameObjects.Rectangle[] = [];
   private gateRows: GateRow[] = [];
   private saws: Saw[] = [];
-  private holes: HoleDef[] = [];
+  private holes: (HoleDef | LavaDef)[] = [];
+  private lasers: Laser[] = [];
+  private ices: IceDef[] = [];
+  private spinners: Spinner[] = [];
+  private blackHoles: BlackHole[] = [];
+  private roadCoins: RoadCoin[] = [];
+  private meteors: Meteor[] = [];
+  private view!: BiomeView;
+  private speed = SPEED;
+  /** Sideways slide while on ice (px/s), 0 off ice. */
+  private slide = 0;
+  private coinsPicked = 0;
+  private coinValue = 1;
   private enemies: Enemy[] = [];
 
   // Battle state.
@@ -211,10 +270,17 @@ export class RunScene extends Phaser.Scene {
     this.phase = 'run';
     this.runners = [];
     this.scrollers = [];
-    this.stripes = [];
     this.gateRows = [];
     this.saws = [];
     this.holes = [];
+    this.lasers = [];
+    this.ices = [];
+    this.spinners = [];
+    this.blackHoles = [];
+    this.roadCoins = [];
+    this.meteors = [];
+    this.slide = 0;
+    this.coinsPicked = 0;
     this.enemies = [];
     this.battle = null;
     this.battleClock = 0;
@@ -237,8 +303,10 @@ export class RunScene extends Phaser.Scene {
     if (import.meta.env.DEV) (window as unknown as { __run: RunScene }).__run = this;
 
     this.level = generateLevel(save.level, { left: ROAD_LEFT, right: ROAD_RIGHT }, levelScale(this.count));
+    this.speed = this.level.event === 'frenzy' ? SPEED * FRENZY_SPEED : SPEED;
+    this.coinValue = roadCoinValue(this.level.level);
 
-    this.drawRoad();
+    this.view = new BiomeView(this, biomeOf(this.level.level), ROAD_LEFT, ROAD_RIGHT, GAME_HEIGHT);
     this.buildLevel();
     this.buildCrowd();
     this.buildEffects();
@@ -259,6 +327,9 @@ export class RunScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(20);
+
+    this.introBanner();
+    if (this.level.event === 'frenzy') this.speedLines();
 
     const steer = (p: Phaser.Input.Pointer) => {
       this.targetX = Phaser.Math.Clamp(p.x, ROAD_LEFT + 30, ROAD_RIGHT - 30);
@@ -284,13 +355,46 @@ export class RunScene extends Phaser.Scene {
     return obj;
   }
 
-  private drawRoad(): void {
-    this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, ROAD_W, GAME_HEIGHT, COLORS.road);
-    this.add.rectangle(ROAD_LEFT, GAME_HEIGHT / 2, 6, GAME_HEIGHT, COLORS.roadEdge).setDepth(2);
-    this.add.rectangle(ROAD_RIGHT, GAME_HEIGHT / 2, 6, GAME_HEIGHT, COLORS.roadEdge).setDepth(2);
-    for (let y = 0; y < GAME_HEIGHT + 120; y += 120) {
-      this.stripes.push(this.add.rectangle(GAME_WIDTH / 2, y, 8, 60, 0xffffff, 0.15).setData('base', y));
+  /** FRENZY: white streaks rushing past sell the extra speed. */
+  private speedLines(): void {
+    this.add
+      .particles(0, 0, 'dot', {
+        speedY: { min: 1100, max: 1600 },
+        scaleX: 0.18,
+        scaleY: { min: 3, max: 5 },
+        alpha: { start: 0.5, end: 0 },
+        lifespan: 700,
+        frequency: 30,
+        tint: 0xffffff,
+        emitZone: { type: 'random', source: new Phaser.Geom.Rectangle(0, -40, GAME_WIDTH, 10), quantity: 1 } as Phaser.Types.GameObjects.Particles.EmitZoneData,
+      })
+      .setDepth(12);
+  }
+
+  /** Biome name (and the level's event) slam in at the start, then fade. */
+  private introBanner(): void {
+    const biome = this.view.biome;
+    const ev = EVENTS[this.level.event];
+    const lines: Phaser.GameObjects.Text[] = [];
+    const mk = (y: number, text: string, size: number, color: string) => {
+      const t = this.add
+        .text(GAME_WIDTH / 2, y, text, { fontFamily: FONT, fontSize: `${size}px`, color, stroke: '#000000', strokeThickness: 7 })
+        .setOrigin(0.5)
+        .setDepth(30)
+        .setScale(0.3)
+        .setAlpha(0);
+      lines.push(t);
+    };
+    mk(330, biome.name, 46, biome.title);
+    if (ev.id !== 'none') {
+      mk(392, ev.name, 40, ev.color);
+      mk(436, ev.blurb, 24, '#ffffff');
     }
+    lines.forEach((t, i) => {
+      this.tweens.add({ targets: t, scale: 1, alpha: 1, duration: 260, delay: 120 + i * 140, ease: 'Back.Out' });
+      this.tweens.add({ targets: t, alpha: 0, y: t.y - 30, delay: 1900 + i * 80, duration: 300, onComplete: () => t.destroy() });
+    });
+    if (ev.id !== 'none') this.time.delayedCall(260, () => Sfx.whoosh());
   }
 
   private buildLevel(): void {
@@ -308,7 +412,30 @@ export class RunScene extends Phaser.Scene {
         case 'enemy':
           this.makeEnemy(seg);
           break;
+        case 'laser':
+          this.makeLaser(seg);
+          break;
+        case 'lava':
+          this.makeLava(seg);
+          break;
+        case 'ice':
+          this.makeIce(seg);
+          break;
+        case 'spinner':
+          this.spinners.push({ def: seg, sprite: this.scroll(this.add.image(seg.x, 0, 'spinner').setDisplaySize(seg.len * 2, 26).setDepth(8), seg.y) });
+          break;
+        case 'blackhole':
+          this.blackHoles.push({ def: seg, sprite: this.scroll(this.add.image(seg.x, 0, 'blackhole').setDepth(1), seg.y) });
+          break;
+        case 'coin':
+          this.roadCoins.push({ def: seg, sprite: this.scroll(this.add.image(seg.x, 0, 'coin').setDepth(5), seg.y), done: false });
+          break;
       }
+    }
+    for (const m of this.level.meteors) {
+      const ring = this.scroll(this.add.image(m.x, 0, 'ring').setTint(0xff4f2a).setAlpha(0).setScale(METEOR_R / 32, (METEOR_R / 32) * FLATTEN).setDepth(1), m.y);
+      const rock = this.add.image(m.x, -100, 'meteor').setVisible(false).setDepth(11).setScale(1.4);
+      this.meteors.push({ def: m, rock, ring, done: false });
     }
     this.makeLadder();
   }
@@ -358,6 +485,33 @@ export class RunScene extends Phaser.Scene {
     // Lighter rim on the far edge sells the depth.
     this.scroll(this.add.rectangle(cx, 0, def.w, 10, 0x3a2a70).setDepth(1), def.y + def.h / 2 - 5);
     this.holes.push(def);
+  }
+
+  private makeLaser(def: LaserDef): void {
+    const left = this.add.rectangle(ROAD_LEFT, 0, 10, 10, 0xff3ad6).setOrigin(0, 0.5).setBlendMode(Phaser.BlendModes.ADD).setDepth(8);
+    const right = this.add.rectangle(ROAD_RIGHT, 0, 10, 10, 0xff3ad6).setOrigin(1, 0.5).setBlendMode(Phaser.BlendModes.ADD).setDepth(8);
+    const posts = [0, 1].map(() => this.add.image(0, 0, 'laser_post').setDepth(9));
+    this.lasers.push({ def, gapX: def.x, left, right, posts });
+  }
+
+  private makeLava(def: LavaDef): void {
+    const cx = def.x + def.w / 2;
+    this.scroll(this.add.rectangle(cx, 0, def.w, def.h, 0xff5a14).setStrokeStyle(5, 0x7a1a00).setDepth(1), def.y);
+    const glow = this.scroll(this.add.rectangle(cx, 0, def.w - 24, def.h - 24, 0xffd23f, 0.55).setBlendMode(Phaser.BlendModes.ADD).setDepth(1), def.y);
+    this.tweens.add({ targets: glow, alpha: 0.15, duration: 500, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    this.holes.push(def);
+  }
+
+  private makeIce(def: IceDef): void {
+    const ice = this.scroll(this.add.rectangle(GAME_WIDTH / 2, 0, ROAD_W, def.h, 0xc9f6ff, 0.35).setDepth(1), def.y);
+    ice.setStrokeStyle(3, 0xffffff, 0.6);
+    // Arrows showing which way the ice slides you.
+    const arrow = def.push > 0 ? '› › ›' : '‹ ‹ ‹';
+    this.scroll(
+      this.add.text(GAME_WIDTH / 2, 0, arrow, { fontFamily: FONT, fontSize: '40px', color: '#ffffff' }).setOrigin(0.5).setAlpha(0.6).setDepth(1),
+      def.y,
+    );
+    this.ices.push(def);
   }
 
   private makeEnemy(def: EnemyDef): void {
@@ -489,7 +643,7 @@ export class RunScene extends Phaser.Scene {
         lifespan: 420,
         frequency: 40,
         quantity: 1,
-        tint: 0xb9a8ff,
+        tint: biomeOf(this.level.level).dust,
       })
       .setDepth(5);
     this.dust.addEmitZone({ type: 'random', source: this.dustZone, quantity: 1 } as Phaser.Types.GameObjects.Particles.EmitZoneData);
@@ -603,7 +757,7 @@ export class RunScene extends Phaser.Scene {
    * people, so a big crowd loses more per hit. The outermost runner steps into
    * the empty slot so the crowd closes the gap smoothly.
    */
-  private killRunner(i: number, how: 'pop' | 'fall'): void {
+  private killRunner(i: number, how: KillHow): void {
     const visible = this.visibleCount();
     if (i >= visible) return;
     const x = this.cx + this.curX[i];
@@ -616,12 +770,17 @@ export class RunScene extends Phaser.Scene {
     this.curY[i] = this.curY[last];
   }
 
-  private ghost(x: number, y: number, how: 'pop' | 'fall'): void {
+  private ghost(x: number, y: number, how: KillHow): void {
     const g = this.ghosts[this.ghostIdx];
     this.ghostIdx = (this.ghostIdx + 1) % GHOSTS;
     this.tweens.killTweensOf(g);
     g.setPosition(x, y).setVisible(true).setAlpha(1).setScale(1).setAngle(0).setTint(this.crowdColor);
-    if (how === 'fall') {
+    if (how === 'burn' || how === 'zap') {
+      g.setTint(how === 'burn' ? 0xff7a1a : 0xff5cf0);
+      this.sparks.explode(how === 'burn' ? 4 : 7, x, y);
+      Sfx.pop();
+      this.tweens.add({ targets: g, y: y - 26, scaleX: 0.4, alpha: 0, duration: 260, onComplete: () => g.setVisible(false) });
+    } else if (how === 'fall') {
       Sfx.fall();
       this.tweens.add({ targets: g, scale: 0.15, alpha: 0.2, angle: 180, duration: 320, ease: 'Quad.In', onComplete: () => g.setVisible(false) });
     } else {
@@ -643,11 +802,14 @@ export class RunScene extends Phaser.Scene {
     this.elapsed += dt;
     this.flushLoss(dt);
 
-    if (this.phase === 'run') this.distance += SPEED * dt;
+    if (this.phase === 'run') this.distance += this.speed * dt;
     else if (this.phase === 'ladder') this.distance += LADDER_SPEED * dt;
 
     if (this.phase === 'run' || this.phase === 'ladder') {
-      this.crowdX = Phaser.Math.Linear(this.crowdX, this.targetX, 1 - Math.exp(-12 * dt));
+      this.updatePulls(dt);
+      // Ice: steering goes mushy and the crowd slides.
+      const grip = this.slide ? 2.5 : 12;
+      this.crowdX = Phaser.Math.Linear(this.crowdX, this.targetX, 1 - Math.exp(-grip * dt));
     }
 
     this.updateWorld(dt);
@@ -657,6 +819,7 @@ export class RunScene extends Phaser.Scene {
       case 'run':
         this.checkGates();
         this.checkHazards();
+        this.checkBiomeHazards();
         this.checkEnemies();
         if (this.phase === 'run' && this.count <= 0) this.lose();
         else if (this.phase === 'run' && this.distance >= this.level.finishY) this.startLadder();
@@ -672,9 +835,8 @@ export class RunScene extends Phaser.Scene {
 
   private updateWorld(dt: number): void {
     for (const s of this.scrollers) s.obj.y = this.screenY(s.trackY);
-    for (const s of this.stripes) {
-      s.y = ((s.getData('base') as number) + this.distance) % (GAME_HEIGHT + 120);
-    }
+    this.view.update(this.distance);
+    this.updateBiomeHazards(dt);
     // Mystery gates shimmer through colors until you reach them.
     const hue = (this.elapsed * 0.6) % 1;
     const shimmer = Phaser.Display.Color.HSVToRGB(hue, 0.65, 1) as Phaser.Types.Display.ColorObject;
@@ -884,10 +1046,155 @@ export class RunScene extends Phaser.Scene {
         const x = this.cx + this.curX[i];
         const y = PLAYER_Y + this.curY[i];
         if (x > hole.x + 4 && x < hole.x + hole.w - 4 && y > top + 6 && y < bottom - 6) {
-          this.killRunner(i, 'fall');
+          this.killRunner(i, hole.kind === 'lava' ? 'burn' : 'fall');
           hit = true;
           if (this.count <= 0) break;
         }
+      }
+    }
+
+    if (hit) {
+      this.pendingLoss += countBefore - this.count;
+      this.layoutCrowd();
+      this.cameras.main.shake(60, 0.003);
+      this.hurtFlash(0.35);
+      this.streak = 0;
+    }
+  }
+
+  // ---------------------------------------------------------------- biome hazards
+
+  private updateBiomeHazards(dt: number): void {
+    const t = this.elapsed;
+    for (const l of this.lasers) {
+      const d = l.def;
+      const y = this.screenY(d.y);
+      l.gapX = d.x + Math.sin(t * d.speed + d.phase) * d.amp;
+      const gl = l.gapX - d.gapW / 2;
+      const gr = l.gapX + d.gapW / 2;
+      const thick = 8 + Math.sin(t * 40) * 2;
+      l.left.setPosition(ROAD_LEFT, y).setSize(gl - ROAD_LEFT, thick);
+      l.right.setPosition(ROAD_RIGHT, y).setSize(ROAD_RIGHT - gr, thick);
+      l.left.setAlpha(0.75 + Math.sin(t * 31) * 0.25);
+      l.right.setAlpha(l.left.alpha);
+      l.posts[0].setPosition(gl, y);
+      l.posts[1].setPosition(gr, y);
+    }
+    for (const sp of this.spinners) sp.sprite.rotation = sp.def.phase + t * sp.def.speed;
+    for (const b of this.blackHoles) {
+      b.sprite.rotation += dt * 2.2;
+      b.sprite.setScale(1 + Math.sin(t * 5) * 0.06);
+    }
+    for (const c of this.roadCoins) {
+      if (!c.done) c.sprite.setScale(Math.abs(Math.sin(t * 5 + c.def.y)) * 0.8 + 0.2, 1);
+    }
+    for (const m of this.meteors) {
+      if (m.done) continue;
+      const ahead = m.def.y - this.distance;
+      if (ahead > METEOR_LEAD + 500) continue;
+      // Shadow warms up as impact gets close.
+      const near = 1 - Phaser.Math.Clamp(ahead / (METEOR_LEAD + 500), 0, 1);
+      const pulse = 1 + Math.sin(t * (6 + near * 14)) * 0.08 * near;
+      m.ring.setAlpha(0.25 + near * 0.6).setScale((METEOR_R / 32) * pulse, (METEOR_R / 32) * FLATTEN * pulse);
+      if (ahead > METEOR_LEAD) continue;
+      const f = Phaser.Math.Clamp(ahead / METEOR_LEAD, 0, 1);
+      const gy = this.screenY(m.def.y);
+      m.rock.setVisible(true).setPosition(m.def.x + 160 * f, gy - 700 * f).setRotation(t * 6);
+      if (Math.random() < 0.6) this.sparks.emitParticleAt(m.rock.x, m.rock.y - 10);
+    }
+  }
+
+  /** Ice slide and black hole pull nudge where the crowd is heading. */
+  private updatePulls(dt: number): void {
+    this.slide = 0;
+    if (this.phase !== 'run') return;
+    for (const ice of this.ices) {
+      const y = this.screenY(ice.y);
+      if (Math.abs(y - PLAYER_Y) < ice.h / 2) this.slide = ice.push;
+    }
+    if (this.slide) {
+      this.targetX = Phaser.Math.Clamp(this.targetX + this.slide * dt, ROAD_LEFT + 30, ROAD_RIGHT - 30);
+      this.crowdX += this.slide * dt * 0.5;
+    }
+    for (const b of this.blackHoles) {
+      const dy = this.screenY(b.def.y) - PLAYER_Y;
+      if (Math.abs(dy) > b.def.pull) continue;
+      const strength = 1 - Math.abs(dy) / b.def.pull;
+      const k = 1 - Math.exp(-2.4 * strength * dt);
+      this.targetX = Phaser.Math.Linear(this.targetX, b.def.x, k);
+      this.crowdX = Phaser.Math.Linear(this.crowdX, b.def.x, k);
+    }
+  }
+
+  private checkBiomeHazards(): void {
+    if (this.visibleCount() === 0) return;
+    const countBefore = this.count;
+    const band = this.crowdRadius() * FLATTEN + 16;
+    let hit = false;
+    const sweep = (test: (x: number, y: number) => boolean, how: KillHow) => {
+      for (let i = this.visibleCount() - 1; i >= 0; i--) {
+        if (test(this.cx + this.curX[i], PLAYER_Y + this.curY[i])) {
+          this.killRunner(i, how);
+          hit = true;
+          if (this.count <= 0) return;
+        }
+      }
+    };
+
+    for (const l of this.lasers) {
+      const ly = this.screenY(l.def.y);
+      if (Math.abs(ly - PLAYER_Y) > band) continue;
+      const gl = l.gapX - l.def.gapW / 2 + 6;
+      const gr = l.gapX + l.def.gapW / 2 - 6;
+      sweep((x, y) => Math.abs(y - ly) < 7 && (x < gl || x > gr), 'zap');
+    }
+    for (const sp of this.spinners) {
+      const sy = this.screenY(sp.def.y);
+      if (Math.abs(sy - PLAYER_Y) > sp.def.len * FLATTEN + band) continue;
+      const a = sp.sprite.rotation;
+      const ux = Math.cos(a);
+      const uy = Math.sin(a);
+      sweep((x, y) => {
+        const dx = x - sp.def.x;
+        const dy = y - sy;
+        const along = dx * ux + dy * uy;
+        if (Math.abs(along) > sp.def.len) return false;
+        return Math.abs(-dx * uy + dy * ux) < 13;
+      }, 'pop');
+    }
+    for (const b of this.blackHoles) {
+      const by = this.screenY(b.def.y);
+      if (Math.abs(by - PLAYER_Y) > b.def.core + band) continue;
+      const r2 = b.def.core * b.def.core;
+      sweep((x, y) => (x - b.def.x) ** 2 + ((y - by) / FLATTEN) ** 2 < r2, 'fall');
+    }
+    for (const m of this.meteors) {
+      if (m.done || this.distance < m.def.y) continue;
+      m.done = true;
+      m.rock.setVisible(false);
+      m.ring.setVisible(false);
+      const my = this.screenY(m.def.y);
+      this.burst.setParticleTint(0xff7a1a);
+      this.burst.explode(30, m.def.x, my);
+      this.sparks.explode(20, m.def.x, my);
+      this.cameras.main.shake(180, 0.012);
+      Sfx.clash();
+      sweep((x, y) => (x - m.def.x) ** 2 + ((y - my) / FLATTEN) ** 2 < METEOR_R * METEOR_R, 'burn');
+    }
+    for (const c of this.roadCoins) {
+      if (c.done) continue;
+      const cy = this.screenY(c.def.y);
+      if (cy > PLAYER_Y + band) {
+        c.done = true;
+        continue;
+      }
+      if (Math.abs(cy - PLAYER_Y) < band && Math.abs(c.def.x - this.cx) < this.crowdRadius() + 18) {
+        c.done = true;
+        this.coinsPicked++;
+        this.tweens.add({ targets: c.sprite, y: '-=60', alpha: 0, scale: 1.6, duration: 260 });
+        this.sparks.explode(6, c.def.x, cy);
+        Sfx.coin(Math.min(1, this.coinsPicked / 30));
+        this.floater(c.def.x, cy - 40, `+${fmt(this.coinValue)}`, '#ffd23f', 28);
       }
     }
 
@@ -1019,7 +1326,7 @@ export class RunScene extends Phaser.Scene {
     this.time.delayedCall(250, () => this.confetti.explode(40, GAME_WIDTH * 0.25, PLAYER_Y - 100));
     this.time.delayedCall(450, () => this.confetti.explode(40, GAME_WIDTH * 0.75, PLAYER_Y - 100));
     const lvl = this.level.level;
-    const coins = winCoins(lvl, this.multiplier, SaveManager.state.upgrades.coins, this.playerLevel);
+    const coins = winCoins(lvl, this.multiplier, SaveManager.state.upgrades.coins, this.playerLevel) + this.roadCoinTotal();
     const xp = winXp(lvl, this.multiplier);
     this.endRun({ count: this.arrived, level: lvl, won: true, multiplier: this.multiplier, coins, xp, ...this.stats() }, 1100);
   }
@@ -1037,13 +1344,18 @@ export class RunScene extends Phaser.Scene {
     Sfx.lose();
     const progress = this.distance / this.level.finishY;
     const lvl = this.level.level;
-    const coins = lossCoins(lvl, progress, SaveManager.state.upgrades.coins, this.playerLevel);
+    const coins = lossCoins(lvl, progress, SaveManager.state.upgrades.coins, this.playerLevel) + this.roadCoinTotal();
     const xp = lossXp(lvl, progress);
     this.endRun({ count: 0, level: lvl, won: false, multiplier: 1, coins, xp, ...this.stats() }, 700);
   }
 
-  private stats(): Pick<RunResult, 'peak' | 'crits' | 'jackpots'> {
-    return { peak: this.peak, crits: this.crits, jackpots: this.jackpots };
+  private stats(): Pick<RunResult, 'peak' | 'crits' | 'jackpots' | 'roadCoins'> {
+    return { peak: this.peak, crits: this.crits, jackpots: this.jackpots, roadCoins: this.roadCoinTotal() };
+  }
+
+  /** GOLD RUSH coins picked up, with the coin perk applied. */
+  private roadCoinTotal(): number {
+    return Math.round(this.coinsPicked * this.coinValue * coinMultiplier(SaveManager.state.upgrades.coins));
   }
 
   // ---------------------------------------------------------------- juice

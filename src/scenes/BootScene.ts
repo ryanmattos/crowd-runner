@@ -68,10 +68,74 @@ export class BootScene extends Phaser.Scene {
     g.clear().fillStyle(0xffffff).fillCircle(6, 6, 6);
     g.generateTexture('dot', 12, 12);
 
+    this.makeBiomeTextures(g);
+
     // Confetti scrap.
     g.clear().fillStyle(0xffffff).fillRect(0, 0, 10, 6);
     g.generateTexture('confetti', 10, 6);
 
     g.destroy();
+  }
+
+  /** Side decorations and biome hazards. Colors are baked in (not tinted). */
+  private makeBiomeTextures(g: Phaser.GameObjects.Graphics): void {
+    // Neon city: a tower with lit windows.
+    g.clear().fillStyle(0x2a1a5e).fillRect(0, 10, 44, 110).fillStyle(0x3b2780).fillRect(6, 0, 32, 12);
+    for (let y = 18; y < 112; y += 14) {
+      for (let x = 6; x < 40; x += 12) {
+        const lit = (x * 7 + y * 3) % 5 !== 0;
+        g.fillStyle(lit ? ((x + y) % 3 ? 0x5cf3ff : 0xff5cf0) : 0x1a1040).fillRect(x, y, 7, 8);
+      }
+    }
+    g.generateTexture('deco_neon', 44, 120);
+
+    // Lava desert: cactus on a rock.
+    g.clear().fillStyle(0x7a3a1c).fillEllipse(22, 58, 40, 14);
+    g.fillStyle(0x3f8a3a).fillRoundedRect(17, 6, 10, 50, 5).fillRoundedRect(5, 20, 8, 20, 4).fillRoundedRect(31, 14, 8, 22, 4);
+    g.fillRect(9, 34, 10, 6).fillRect(25, 30, 10, 6);
+    g.generateTexture('deco_lava', 44, 66);
+
+    // Ice: a cluster of crystals.
+    g.clear();
+    const shard = (x: number, w: number, h: number, c: number) => g.fillStyle(c).fillTriangle(x - w / 2, 70, x + w / 2, 70, x, 70 - h);
+    shard(12, 14, 40, 0x7fd8ff);
+    shard(30, 16, 52, 0xbff3ff);
+    shard(22, 18, 66, 0xe6fdff);
+    g.generateTexture('deco_ice', 44, 72);
+
+    // Toxic forest: glowing mushroom.
+    g.clear().fillStyle(0xd9ffb0).fillRoundedRect(17, 26, 10, 30, 4);
+    g.fillStyle(0x7dff3a).fillEllipse(22, 24, 44, 26).fillStyle(0xc2ff6a).fillCircle(12, 20, 4).fillCircle(28, 16, 5).fillCircle(32, 27, 3);
+    g.generateTexture('deco_toxic', 44, 58);
+
+    // Space: ringed planet.
+    g.clear().fillStyle(0x8f6bff).fillCircle(22, 22, 14).fillStyle(0xb39cff).fillCircle(17, 17, 5);
+    g.lineStyle(3, 0x5ce1ff, 0.9).strokeEllipse(22, 22, 44, 12);
+    g.generateTexture('deco_space', 44, 44);
+
+    // Meteor: hot rock.
+    g.clear().fillStyle(0xff7a1a).fillCircle(20, 20, 18).fillStyle(0x6b3a22).fillCircle(20, 20, 14);
+    g.fillStyle(0x3d2015).fillCircle(14, 16, 4).fillCircle(25, 24, 3).fillCircle(24, 13, 2);
+    g.generateTexture('meteor', 40, 40);
+
+    // Target ring for meteor shadows.
+    g.clear().lineStyle(4, 0xffffff, 1).strokeCircle(32, 32, 28).lineStyle(2, 0xffffff, 0.6).strokeCircle(32, 32, 16);
+    g.generateTexture('ring', 64, 64);
+
+    // Black hole: dark core inside a purple accretion glow.
+    g.clear();
+    for (let r = 64; r > 20; r -= 4) g.fillStyle(0x7a3cff, 0.06 + (64 - r) * 0.004).fillCircle(64, 64, r);
+    g.lineStyle(3, 0xc9a6ff, 0.8).strokeEllipse(64, 64, 110, 34);
+    g.fillStyle(0x000000).fillCircle(64, 64, 22);
+    g.generateTexture('blackhole', 128, 128);
+
+    // Spinner arm with a hub.
+    g.clear().fillStyle(0x3d4a2a).fillRoundedRect(0, 4, 200, 16, 8).fillStyle(0xb6ff5c).fillRoundedRect(2, 6, 196, 6, 3);
+    g.fillStyle(0x222b18).fillCircle(100, 12, 12).fillStyle(0x7dff3a).fillCircle(100, 12, 5);
+    g.generateTexture('spinner', 200, 24);
+
+    // Laser emitter post.
+    g.clear().fillStyle(0x3a2a70).fillRoundedRect(0, 0, 18, 34, 5).fillStyle(0xff5cf0).fillCircle(9, 12, 5);
+    g.generateTexture('laser_post', 18, 34);
   }
 }

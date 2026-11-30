@@ -4,6 +4,7 @@ import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
 import { playerLevelOf, SKINS, UPGRADES, skinById, upgradeCost } from '../meta/economy';
 import { fmt } from '../util/format';
+import { biomeOf } from '../run/biomes';
 import { makeButton } from '../ui/Button';
 import { makeCoinCounter } from '../ui/CoinCounter';
 
@@ -35,6 +36,10 @@ export class MenuScene extends Phaser.Scene {
         fontSize: '24px',
         color: COLORS.accent,
       })
+      .setOrigin(0.5);
+    const biome = biomeOf(level);
+    this.add
+      .text(cx, 474, biome.name, { fontFamily: 'Arial Black, Arial, sans-serif', fontSize: '22px', color: biome.title })
       .setOrigin(0.5);
 
     makeCoinCounter(this, GAME_WIDTH - 16, 50, coins);

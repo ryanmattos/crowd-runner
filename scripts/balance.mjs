@@ -18,8 +18,8 @@ try {
   // Bots: chance of picking the better gate, how much saws/holes take, and
   // how often they gamble on a "?" gate.
   const BOTS = {
-    casual: { pick: 0.8, saw: [0.03, 0.22], hole: [0, 0.14], gamble: 0.5 },
-    good: { pick: 0.92, saw: [0, 0.1], hole: [0, 0.05], gamble: 0.4 },
+    casual: { pick: 0.8, saw: [0.03, 0.22], hole: [0, 0.14], laser: [0.05, 0.25], ice: [0, 0.08], blackhole: [0.02, 0.18], meteor: [0, 0.06], coins: 0.6, gamble: 0.5 },
+    good: { pick: 0.92, saw: [0, 0.1], hole: [0, 0.05], laser: [0, 0.12], ice: [0, 0.03], blackhole: [0, 0.08], meteor: [0, 0.02], coins: 0.9, gamble: 0.4 },
   };
   const NO_PERKS = { start: 0, coins: 0, critChance: 0, critPower: 0, luck: 0 };
 
@@ -39,10 +39,16 @@ try {
 
   function play(def, bot, start, perks = NO_PERKS, stats = { crits: 0, jackpots: 0 }) {
     let n = start;
+    let roadCoins = 0;
     const total = def.segments.length;
     let seen = 0;
+    const loss = (range) => Math.max(1, Math.round(n * U(...range)));
     for (const s of def.segments) {
       seen++;
+      if (s.kind === 'coin') {
+        if (rng() < bot.coins) roadCoins++;
+        continue;
+      }
       if (s.kind === 'gates') {
         const sides = [s.left, s.right];
         const mystery = sides.find((g) => g.op === '?');
@@ -54,24 +60,30 @@ try {
           n = gate(n, g, perks, stats);
         }
       } else if (s.kind === 'enemy') n -= s.count;
-      else if (s.kind === 'saw') n -= Math.max(1, Math.round(n * U(...bot.saw)));
+      else if (s.kind === 'saw' || s.kind === 'spinner') n -= loss(bot.saw);
+      else if (s.kind === 'laser') n -= loss(bot.laser);
+      else if (s.kind === 'ice') n -= loss(bot.ice);
+      else if (s.kind === 'blackhole') n -= loss(bot.blackhole);
       else n -= Math.round(n * U(...bot.hole));
-      if (n <= 0) return { won: false, mult: 1, arrived: 0, progress: seen / total };
+      if (n <= 0) return { won: false, mult: 1, arrived: 0, progress: seen / total, roadCoins };
     }
+    for (const _ of def.meteors) n -= Math.round(n * U(...bot.meteor));
+    if (n <= 0) return { won: false, mult: 1, arrived: 0, progress: 1, roadCoins };
     const { mult } = gen.climbLadder(n, def.ladder);
-    return { won: true, mult, arrived: n, progress: 1 };
+    return { won: true, mult, arrived: n, progress: 1, roadCoins };
   }
 
   // ---- per-level curve -----------------------------------------------------
   const N = 400;
   console.log('Level curve, no perks (start 10)');
-  console.log('lvl diff  hard    par  e/s/h ? | casual win% avgX | good win% avgX');
+  console.log('lvl biome  event     diff  hard    par  e/s/h/b ? | casual win% avgX | good win% avgX');
   for (let l = 1; l <= max; l++) {
     const d = gen.generateLevel(l, road);
-    const h = { enemy: 0, saw: 0, hole: 0 };
+    const h = { enemy: 0, saw: 0, hole: 0, biome: 0 };
     let q = 0;
     for (const s of d.segments) {
       if (s.kind in h) h[s.kind]++;
+      else if (!['gates', 'coin'].includes(s.kind)) h.biome++;
       if (s.kind === 'gates' && (s.left.op === '?' || s.right.op === '?')) q++;
     }
     const stat = (bot, start) => {
@@ -80,7 +92,7 @@ try {
       return `${String(Math.round((w / N) * 100)).padStart(4)}% ${(w ? m / w : 0).toFixed(1).padStart(4)}`;
     };
     console.log(
-      `${String(l).padStart(3)} ${d.difficulty.toFixed(2)} ${d.hard ? ' HARD' : '     '} ${fmt(d.par).padStart(6)} ${h.enemy}/${h.saw}/${h.hole} ${q} |   ${stat(BOTS.casual, 10)}  |  ${stat(BOTS.good, 10)}`,
+      `${String(l).padStart(3)} ${d.biome.padEnd(6)} ${d.event.padEnd(9)} ${d.difficulty.toFixed(2)} ${d.hard ? ' HARD' : '     '} ${fmt(d.par).padStart(6)} ${h.enemy}/${h.saw}/${h.hole}/${h.biome} ${q} |   ${stat(BOTS.casual, 10)}  |  ${stat(BOTS.good, 10)}`,
     );
   }
 
@@ -99,6 +111,7 @@ try {
     save.runs++;
     window.runs++;
     if (r.won) { window.wins++; window.mult += r.mult; window.best = Math.max(window.best, r.arrived); }
+    save.coins += Math.round(r.roadCoins * eco.roadCoinValue(save.level) * eco.coinMultiplier(save.perks.coins));
     save.coins += r.won ? eco.winCoins(save.level, r.mult, save.perks.coins, pl) : eco.lossCoins(save.level, r.progress, save.perks.coins, pl);
     save.xp += r.won ? eco.winXp(save.level, r.mult) : eco.lossXp(save.level, r.progress);
     for (;;) {

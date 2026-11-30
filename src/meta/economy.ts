@@ -54,6 +54,11 @@ export function winCoins(level: number, ladderMult: number, coinLevel: number, p
   return Math.round(baseCoins(level) * ladderMult * coinMultiplier(coinLevel) * levelCoinMultiplier(playerLevel));
 }
 
+/** Value of one GOLD RUSH coin picked up on the road (before the coin perk). */
+export function roadCoinValue(level: number): number {
+  return Math.max(1, Math.round(baseCoins(level) * 0.08));
+}
+
 /**
  * Small consolation on a loss, scaled by how far the crowd got (0..1), so a
  * bad run still moves the next upgrade a little closer.
