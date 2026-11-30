@@ -71,6 +71,26 @@ swinging from 50 to 2,600 runners. Enemy crowds are capped per level.
 through 50 levels buying the cheapest unlocked perk, with crits, `?` gates
 and level scale, to check perk pacing.
 
+### Biomes and events
+
+The biome changes every 5 levels and cycles (`run/biomes.ts`, look in
+`run/BiomeView.ts`). Each has its own palette, side decor, ambient particles
+and a hazard that replaces some saws/holes from level 2:
+
+| Biome | Hazard |
+|---|---|
+| NEON CITY | laser fence with a sliding gap (aim for the gap) |
+| LAVA DESERT | lava pools (burn) |
+| FROZEN PEAKS | ice patch: steering goes mushy and the crowd slides |
+| TOXIC FOREST | spinning bar |
+| DEEP SPACE | black hole that pulls the crowd and eats its core |
+
+About one level in three (never HARD levels, the breather after them, or
+levels 1–2) gets a seeded event: **GOLD RUSH** (coin lines on the road, worth
+`roadCoinValue(level)` each), **FRENZY** (30% faster, every gate row is good)
+or **METEOR SHOWER** (meteors land on marked shadows). A banner names the
+biome and event at the start of each level.
+
 ### Coins and meta-progression
 
 - Win: `baseCoins(level) × ladder step × coin bonus × player level bonus`,
