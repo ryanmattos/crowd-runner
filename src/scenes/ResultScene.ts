@@ -6,6 +6,7 @@ import { makeButton } from '../ui/Button';
 import { Sfx } from '../audio/Sfx';
 import { playerLevelOf, UPGRADES, UPGRADE_IDS } from '../meta/economy';
 import { fmt, fmtMult } from '../util/format';
+import { addBloom, backdrop, glow, gradText, NEON } from '../ui/Fx';
 import type { RunResult } from './RunScene';
 
 const FONT = 'Arial Black, Arial, sans-serif';
@@ -30,16 +31,19 @@ export class ResultScene extends Phaser.Scene {
     const cx = GAME_WIDTH / 2;
     const reward = coins;
 
-    const title = this.add
-      .text(cx, 220, won ? 'YOU WIN!' : 'CROWD LOST', {
-        fontFamily: FONT,
-        fontSize: '64px',
-        color: won ? COLORS.accent : '#ff4f7b',
-        stroke: '#000000',
-        strokeThickness: 8,
-      })
-      .setOrigin(0.5)
-      .setScale(0.2);
+    backdrop(this, won ? 0x2a0b5e : 0x3a0820, 0x0a0418, won ? [NEON.purple, NEON.cyan, NEON.pink] : [NEON.red, NEON.purple, NEON.orange]);
+    addBloom(this, 0.6);
+    // Spinning light burst behind the title.
+    const rays = this.add.image(cx, 220, 'rays').setTint(won ? NEON.yellow : NEON.red).setAlpha(won ? 0.5 : 0.25).setScale(1.1).setBlendMode(Phaser.BlendModes.ADD);
+    this.tweens.add({ targets: rays, angle: 360, duration: 9000, repeat: -1 });
+    glow(this, cx, 220, won ? NEON.yellow : NEON.red, 420, 0.35);
+    const title = gradText(this, cx, 220, won ? 'YOU WIN!' : 'WIPED OUT', {
+      size: 72,
+      top: won ? '#fff7b0' : '#ffd0dc',
+      bottom: won ? '#ff8a1f' : '#ff3d6e',
+      strokeThickness: 12,
+      shadowY: 8,
+    }).setScale(0.2);
     this.tweens.add({ targets: title, scale: 1, duration: 380, ease: 'Back.Out' });
     if (won) {
       this.tweens.add({ targets: title, angle: { from: -3, to: 3 }, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.easeInOut', delay: 380 });
@@ -65,7 +69,8 @@ export class ResultScene extends Phaser.Scene {
     this.xpBar(485, xp);
 
     const coinsText = this.add
-      .text(cx, 350, '+0 coins', { fontFamily: FONT, fontSize: '40px', color: COLORS.text })
+      .text(cx, 350, '+0 coins', { fontFamily: FONT, fontSize: '44px', color: '#ffe14d', stroke: '#3a1a00', strokeThickness: 8 })
+      .setShadow(0, 4, '#000000', 0, true, true)
       .setOrigin(0.5);
     this.countUp(coinsText, 0, reward, 300);
     if (!won && reward > 0) {
@@ -77,7 +82,8 @@ export class ResultScene extends Phaser.Scene {
 
     if (won) Platform.sendScore(count);
 
-    const finish = async (multiplier: number) => {
+    /** Saves the run, then goes to the next run (`again`) or back to the menu. */
+    const finish = async (multiplier: number, again = false) => {
       if (this.claimed) return;
       this.claimed = true;
       const s = SaveManager.state;
@@ -88,11 +94,12 @@ export class ResultScene extends Phaser.Scene {
         level: won ? s.level + 1 : s.level,
       });
       if (won && s.level % INTERSTITIAL_EVERY === 0) await Platform.requestInterstitialAd();
-      this.scene.start(SCENES.menu);
+      this.scene.start(again ? SCENES.run : SCENES.menu);
     };
 
-    if (won && reward > 0) {
-      makeButton(this, cx, 690, '▶ x3 COINS', 0xffb000, async () => {
+    const hasAd = won && reward > 0;
+    if (hasAd) {
+      const ad = makeButton(this, cx, 640, '▶ x3 COINS', 0xffb000, async () => {
         if (this.claimed) return;
         const ok = await Platform.requestRewardedAd(REWARD_IDS.resultMultiplier);
         if (ok) {
@@ -103,9 +110,13 @@ export class ResultScene extends Phaser.Scene {
           await finish(3);
         }
       }, 360);
+      this.tweens.add({ targets: ad, scale: 1.05, duration: 520, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
     }
 
-    makeButton(this, cx, 810, won ? 'CONTINUE' : 'TRY AGAIN', 0x7a5cff, () => void finish(1), 360);
+    // Play again right away (the next level after a win), or go home.
+    const again = makeButton(this, cx, hasAd ? 760 : 700, won ? 'NEXT LEVEL ▶' : '↻ PLAY AGAIN', won ? 0x19d98b : 0xff3d9a, () => void finish(1, true), 380);
+    if (!hasAd) this.tweens.add({ targets: again, scale: 1.06, duration: 560, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    makeButton(this, cx, hasAd ? 875 : 820, 'HOME', 0x7a5cff, () => void finish(1), 220);
   }
 
   /**

@@ -18,6 +18,7 @@ import { buyChest, buySkin, buyUpgrade, equipSkin, watchedSkinAd, type SavePatch
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
 import { makeButton } from '../ui/Button';
+import { backdrop, gradText, NEON } from '../ui/Fx';
 import { makeCoinCounter } from '../ui/CoinCounter';
 
 const FONT = 'Arial Black, Arial, sans-serif';
@@ -44,8 +45,9 @@ export class ShopScene extends Phaser.Scene {
     const s = SaveManager.state;
     const cx = GAME_WIDTH / 2;
 
+    backdrop(this, 0x22094d, 0x07030f, [NEON.purple, NEON.yellow, NEON.cyan]);
     makeButton(this, 70, 60, '‹', 0x7a5cff, () => this.scene.start(SCENES.menu), 90);
-    this.add.text(cx, 60, 'SHOP', { fontFamily: FONT, fontSize: '44px', color: COLORS.text }).setOrigin(0.5);
+    gradText(this, cx, 60, 'SHOP', { size: 52, top: '#fff6b0', bottom: '#ff8a1f' });
     makeCoinCounter(this, GAME_WIDTH - 16, 60, s.coins);
 
     this.tabButton('perks', 'PERKS', cx - 118, 145);
@@ -104,7 +106,7 @@ export class ShopScene extends Phaser.Scene {
     const afford = SaveManager.state.coins >= cost;
     const btn = makeButton(this, GAME_WIDTH - 115, y, `   ${fmt(cost)}`, afford ? 0x2ee59d : GREY, () =>
       this.apply(buyUpgrade(SaveManager.state, u.id), 'Not enough coins'), 150);
-    btn.add(this.add.image(-(btn.list[1] as Phaser.GameObjects.Text).width / 2 + 4, 0, 'coin').setScale(0.8));
+    btn.add(this.add.image(-(btn.getData('label') as Phaser.GameObjects.Text).width / 2 + 4, 0, 'coin').setScale(0.8));
   }
 
   /** Mystery chest: coins or a rewarded ad for a random skin, weighted by rarity. */
@@ -125,7 +127,7 @@ export class ShopScene extends Phaser.Scene {
     const price = chestPrice(s.level);
     const btn = makeButton(this, 380, y, `   ${fmt(price)}`, s.coins >= price ? 0x2ee59d : GREY, () => void this.chest(true), 130);
     btn.setScale(0.8);
-    btn.add(this.add.image(-(btn.list[1] as Phaser.GameObjects.Text).width / 2 + 2, 0, 'coin').setScale(0.8));
+    btn.add(this.add.image(-(btn.getData('label') as Phaser.GameObjects.Text).width / 2 + 2, 0, 'coin').setScale(0.8));
     makeButton(this, 470, y, '▶', 0xffb000, () => void this.chest(false), 70).setScale(0.8);
   }
 

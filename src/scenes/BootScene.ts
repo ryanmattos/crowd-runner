@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { COLORS, GAME_HEIGHT, GAME_WIDTH, SCENES } from '../config';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
+import { makeFxTextures } from '../ui/fxTextures';
 
 /**
  * Shows the loading screen, tells the SDK the first frame is up, builds the
@@ -26,6 +27,7 @@ export class BootScene extends Phaser.Scene {
 
   private async boot(bar: Phaser.GameObjects.Rectangle): Promise<void> {
     this.makeTextures();
+    makeFxTextures(this);
     bar.width = 150;
     await SaveManager.load();
     bar.width = 300;
@@ -56,10 +58,6 @@ export class BootScene extends Phaser.Scene {
     g.fillStyle(0xffd23f).fillRect(5, 3, 14, 4).fillTriangle(5, 3, 8, 3, 5, -2).fillTriangle(10, 3, 14, 3, 12, -2).fillTriangle(16, 3, 19, 3, 19, -2);
     g.fillRect(5, 0, 2, 4).fillRect(11, 0, 2, 4).fillRect(17, 0, 2, 4);
     g.generateTexture('runner_king', 24, 32);
-
-    // Gate panel.
-    g.clear().fillStyle(0xffffff, 0.85).fillRoundedRect(0, 0, 200, 90, 18);
-    g.generateTexture('gate', 200, 90);
 
     // Saw blade: toothed disc with a hub, so the spin reads.
     // Drawn as a disc plus one triangle per tooth (concave polygons triangulate badly).

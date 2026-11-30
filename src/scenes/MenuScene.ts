@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { COLORS, GAME_HEIGHT, GAME_WIDTH, SCENES } from '../config';
+import { GAME_HEIGHT, GAME_WIDTH, SCENES } from '../config';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
 import { playerLevelOf, SKINS, UPGRADES, skinById, upgradeCost } from '../meta/economy';
@@ -7,6 +7,7 @@ import { fmt } from '../util/format';
 import { biomeOf } from '../run/biomes';
 import { makeButton } from '../ui/Button';
 import { makeCoinCounter } from '../ui/CoinCounter';
+import { addBloom, backdrop, glow, gradText, NEON, pulse } from '../ui/Fx';
 
 let announcedReady = false;
 
@@ -19,22 +20,22 @@ export class MenuScene extends Phaser.Scene {
     const { level, bestScore, coins, xp } = SaveManager.state;
     const cx = GAME_WIDTH / 2;
 
-    this.add
-      .text(cx, 260, 'CROWD\nRUNNER', {
-        fontFamily: 'Arial Black, Arial, sans-serif',
-        fontSize: '84px',
-        color: COLORS.text,
-        align: 'center',
-        stroke: '#7a5cff',
-        strokeThickness: 10,
-      })
-      .setOrigin(0.5);
+    backdrop(this, 0x2a0b5e, 0x07030f);
+    addBloom(this, 0.6);
+    const rays = this.add.image(cx, 250, 'rays').setTint(NEON.pink).setAlpha(0.35).setScale(1.2).setBlendMode(Phaser.BlendModes.ADD);
+    this.tweens.add({ targets: rays, angle: 360, duration: 14000, repeat: -1 });
+    glow(this, cx, 250, NEON.purple, 480, 0.45);
+    const crowd = gradText(this, cx, 205, 'CROWD', { size: 96, top: '#ffffff', bottom: '#3ef2ff', stroke: '#1a0633', strokeThickness: 14, shadow: '#ff3df2', shadowY: 8 }).setAngle(-4);
+    const runner = gradText(this, cx, 315, 'RUNNER', { size: 96, top: '#fff6b0', bottom: '#ff3df2', stroke: '#1a0633', strokeThickness: 14, shadow: '#3ef2ff', shadowY: 8 }).setAngle(-4);
+    this.tweens.add({ targets: [crowd, runner], scale: 1.04, angle: -2, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
 
     this.add
-      .text(cx, 440, `Level ${level}   ·   Best ${fmt(bestScore)}`, {
-        fontFamily: 'Arial, sans-serif',
+      .text(cx, 440, `LEVEL ${level}   ·   BEST ${fmt(bestScore)}`, {
+        fontFamily: 'Arial Black, Arial, sans-serif',
         fontSize: '24px',
-        color: COLORS.accent,
+        color: '#ffe14d',
+        stroke: '#1a0633',
+        strokeThickness: 6,
       })
       .setOrigin(0.5);
     const biome = biomeOf(level);
@@ -55,6 +56,7 @@ export class MenuScene extends Phaser.Scene {
     // A little crowd in the equipped skin, so a new skin shows up right away.
     const skin = skinById(SaveManager.state.skin);
     const tint = skin.color;
+    pulse(this, glow(this, cx, 572, tint, 10, 0.55).setDisplaySize(260, 130));
     for (let i = 0; i < 9; i++) {
       const r = 14 * Math.sqrt(i);
       const a = i * 2.39996;
