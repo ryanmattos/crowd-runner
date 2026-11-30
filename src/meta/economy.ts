@@ -59,6 +59,11 @@ export function roadCoinValue(level: number): number {
   return Math.max(1, Math.round(baseCoins(level) * 0.08));
 }
 
+/** Boss chest: 3x to 8x the level's base coins (RNG at open time). */
+export function chestCoins(level: number, roll: number): number {
+  return Math.round(baseCoins(level) * (3 + roll * 5));
+}
+
 /**
  * Small consolation on a loss, scaled by how far the crowd got (0..1), so a
  * bad run still moves the next upgrade a little closer.

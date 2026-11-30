@@ -91,6 +91,24 @@ levels 1–2) gets a seeded event: **GOLD RUSH** (coin lines on the road, worth
 or **METEOR SHOWER** (meteors land on marked shadows). A banner names the
 biome and event at the start of each level.
 
+### Enemies and bosses
+
+Enemy groups come in four types (`EnemyType` in `levelGen.ts`, look in
+`ENEMY_STYLE` in `RunScene.ts`), unlocking as levels go up:
+
+| Type | From | Behavior |
+|---|---|---|
+| soldier | 1 | red crowd, swarms toward your lane when close |
+| brute | 4 | big bodies (1 sprite = 5 people) that never move, so you can steer around them |
+| runner | 7 | orange, smaller, charges from far away |
+| shooter | 10 | purple, stands on the shoulder and fires at your crowd; crush it or run past |
+
+Every HARD level (5, 10, 15...) ends with a **boss** in the slot before the
+finish line. Its HP is ~40–50% of par. The crowd throws itself at it, and
+every 1.3 s it slams back and takes 8% of the crowd. Beat it for **BOSS DOWN!**
+and a chest worth 3x–8x the level's base coins (RNG, with the coin perk), then
+the crowd that's left climbs the ladder.
+
 ### Coins and meta-progression
 
 - Win: `baseCoins(level) × ladder step × coin bonus × player level bonus`,

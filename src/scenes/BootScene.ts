@@ -134,6 +134,27 @@ export class BootScene extends Phaser.Scene {
     g.fillStyle(0x222b18).fillCircle(100, 12, 12).fillStyle(0x7dff3a).fillCircle(100, 12, 5);
     g.generateTexture('spinner', 200, 24);
 
+    // Brute: a wide, heavy body (tinted at runtime).
+    g.clear().fillStyle(0xffffff).fillCircle(18, 9, 8).fillRoundedRect(2, 16, 32, 26, 9);
+    g.fillStyle(0x000000, 0.35).fillRect(10, 22, 16, 4);
+    g.generateTexture('brute', 36, 44);
+
+    // Boss: big horned monster, white so the biome color tints it; face stays dark.
+    g.clear().fillStyle(0xffffff);
+    g.fillTriangle(30, 40, 46, 40, 22, 0).fillTriangle(110, 40, 94, 40, 118, 0);
+    g.fillEllipse(70, 92, 124, 110).fillRoundedRect(20, 120, 26, 40, 10).fillRoundedRect(94, 120, 26, 40, 10);
+    g.fillStyle(0x14081f).fillEllipse(48, 78, 22, 16).fillEllipse(92, 78, 22, 16);
+    g.fillStyle(0xff3355).fillCircle(50, 79, 5).fillCircle(90, 79, 5);
+    g.fillStyle(0x14081f).fillTriangle(34, 62, 62, 70, 36, 68).fillTriangle(106, 62, 78, 70, 104, 68);
+    g.fillRoundedRect(44, 104, 52, 20, 8).fillStyle(0xffffff);
+    for (let x = 50; x < 92; x += 10) g.fillTriangle(x, 104, x + 8, 104, x + 4, 113);
+    g.generateTexture('boss', 140, 162);
+
+    // Treasure chest.
+    g.clear().fillStyle(0x8a4b1c).fillRoundedRect(0, 14, 52, 28, 5).fillStyle(0xa8612a).fillRoundedRect(0, 2, 52, 16, 7);
+    g.fillStyle(0xffd23f).fillRect(0, 16, 52, 4).fillRect(22, 10, 8, 16).fillStyle(0x3a1f0b).fillRect(24, 18, 4, 5);
+    g.generateTexture('chest', 52, 42);
+
     // Laser emitter post.
     g.clear().fillStyle(0x3a2a70).fillRoundedRect(0, 0, 18, 34, 5).fillStyle(0xff5cf0).fillCircle(9, 12, 5);
     g.generateTexture('laser_post', 18, 34);

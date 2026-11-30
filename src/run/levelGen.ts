@@ -49,8 +49,17 @@ export interface HoleDef {
 }
 
 /** Red crowd that cancels out one for one with the player's crowd. */
+/**
+ * soldier: the classic red crowd, swarms toward you when close.
+ * brute: big and slow, never moves, so a quick player can steer around it.
+ * runner: small and fast, charges from far away; you can't dodge it.
+ * shooter: stands on the shoulder and fires at your crowd until you crush it or pass.
+ */
+export type EnemyType = 'soldier' | 'brute' | 'runner' | 'shooter';
+
 export interface EnemyDef {
   kind: 'enemy';
+  type: EnemyType;
   y: number;
   x: number;
   count: number;
@@ -116,6 +125,12 @@ export interface CoinDef {
 export type Hazard = SawDef | HoleDef | EnemyDef | LaserDef | LavaDef | IceDef | SpinnerDef | BlackHoleDef;
 export type Segment = GateRowDef | Hazard | CoinDef;
 
+/** Giant boss at the end of HARD levels. Beat it to get a chest. */
+export interface BossDef {
+  y: number;
+  hp: number;
+}
+
 /** Meteor that lands at track (x, y) during a METEOR SHOWER. */
 export interface MeteorDef {
   y: number;
@@ -143,6 +158,7 @@ export interface LevelDef {
   biome: BiomeId;
   event: EventId;
   meteors: MeteorDef[];
+  boss: BossDef | null;
 }
 
 /** Share of the crowd a hazard is planned to take (par multiplier). */
@@ -239,7 +255,8 @@ export function generateLevel(level: number, road: TrackBounds, scale = 1): Leve
     return { ...s, left: g(s.left), right: g(s.right) };
   });
   const par = big(def.par);
-  return { ...def, segments, par, ladder: buildLadder(par) };
+  const boss = def.boss && { ...def.boss, hp: big(def.boss.hp) };
+  return { ...def, segments, par, boss, ladder: buildLadder(par) };
 }
 
 function generateBase(level: number, road: TrackBounds): LevelDef {
@@ -312,8 +329,20 @@ function generateBase(level: number, road: TrackBounds): LevelDef {
       enemiesLeft--;
       // Sized from what a good player has by now, so it always bites.
       const size = Math.max(3, Math.round(par * (0.15 + diff * 0.2 + rng() * 0.08)));
-      segments.push({ kind: 'enemy', y, x: mid + (rng() * 2 - 1) * roadW * 0.125, count: size });
-      par -= size;
+      const type = pickEnemy(level, rng());
+      if (type === 'brute') {
+        // Standing anywhere on the road; dodgeable, so it's planned as 70%.
+        segments.push({ kind: 'enemy', type, y, x: road.left + 80 + rng() * (roadW - 160), count: size });
+        par -= Math.round(size * 0.7);
+      } else if (type === 'shooter') {
+        const n = Math.max(3, Math.round(size * 0.4));
+        segments.push({ kind: 'enemy', type, y, x: rng() < 0.5 ? road.left + 40 : road.right - 40, count: n });
+        par = Math.round(par * 0.93);
+      } else {
+        const n = type === 'runner' ? Math.max(3, Math.round(size * 0.8)) : size;
+        segments.push({ kind: 'enemy', type, y, x: mid + (rng() * 2 - 1) * roadW * 0.125, count: n });
+        par -= n;
+      }
       lastEnemy = true;
     } else if (level >= 2 && biomeRoll < 0.45) {
       const h = biomeHazard(biome.hazard, y, rng, diff, road);
@@ -346,6 +375,15 @@ function generateBase(level: number, road: TrackBounds): LevelDef {
     y += SEGMENT_SPACING;
   }
 
+  // HARD levels end with a boss in the slot before the finish line.
+  let boss: BossDef | null = null;
+  if (hard) {
+    const hp = Math.max(5, Math.round(par * (0.4 + diff * 0.08)));
+    boss = { y, hp };
+    // Its HP, plus what its slams take.
+    par = Math.max(1, Math.round((par - hp) * 0.88));
+    y += SEGMENT_SPACING;
+  }
   const finishY = y;
 
   // Gold rush: a line of coins between every pair of segments, in a lane
@@ -377,7 +415,17 @@ function generateBase(level: number, road: TrackBounds): LevelDef {
     biome: biome.id,
     event,
     meteors,
+    boss,
   };
+}
+
+/** Enemy types unlock as levels go up: brutes at 4, runners at 7, shooters at 10. */
+function pickEnemy(level: number, roll: number): EnemyType {
+  const pool: EnemyType[] = ['soldier'];
+  if (level >= 4) pool.push('brute');
+  if (level >= 7) pool.push('runner');
+  if (level >= 10) pool.push('shooter');
+  return pool[Math.floor(roll * pool.length)];
 }
 
 function biomeHazard(kind: string, y: number, rng: () => number, diff: number, road: TrackBounds): Hazard {
