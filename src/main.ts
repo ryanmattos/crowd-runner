@@ -5,6 +5,7 @@ import { BootScene } from './scenes/BootScene';
 import { MenuScene } from './scenes/MenuScene';
 import { ResultScene } from './scenes/ResultScene';
 import { RunScene } from './scenes/RunScene';
+import { ShopScene } from './scenes/ShopScene';
 
 Platform.init();
 
@@ -21,7 +22,7 @@ const game = new Phaser.Game({
   // Pausing is driven only by the Playables SDK, never by focus/visibility.
   autoFocus: false,
   input: { activePointers: 2 },
-  scene: [BootScene, MenuScene, RunScene, ResultScene],
+  scene: [BootScene, MenuScene, RunScene, ResultScene, ShopScene],
 });
 
 // Phaser pauses itself on the Page Visibility API by default. Playables

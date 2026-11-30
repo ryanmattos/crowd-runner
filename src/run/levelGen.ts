@@ -69,8 +69,12 @@ export interface LevelDef {
   /** Track y of the finish line, where the ladder starts at x1. */
   finishY: number;
   ladder: LadderStep[];
-  /** Crowd size a good player should reach the finish with. */
+  /** Crowd size a good player should reach the finish with (from START_COUNT). */
   par: number;
+  /** 0..1.2, see `difficultyOf`. */
+  difficulty: number;
+  /** Every 5th level is a spike; the level after it is a breather. */
+  hard: boolean;
 }
 
 export interface TrackBounds {
@@ -96,67 +100,109 @@ export function applyGate(count: number, g: GateDef): number {
   }
 }
 
+/**
+ * Difficulty curve: a fast-then-slow ramp with a sawtooth on top. Every 5th
+ * level is a spike (bigger enemies, faster saws, fewer free choices) and the
+ * level right after it is a breather, so a player who just struggled gets an
+ * easy win. Returns 0 at level 1, ~0.55 at 10, ~0.8 at 20 and ~0.95 by 35.
+ */
+export function difficultyOf(level: number): { diff: number; hard: boolean } {
+  const ramp = 1 - Math.exp(-(level - 1) / 12);
+  const hard = level >= 5 && level % 5 === 0;
+  const breather = level > 5 && level % 5 === 1;
+  const diff = ramp + (hard ? 0.2 : 0) - (breather ? 0.12 : 0);
+  return { diff: Math.max(0, Math.min(1.2, diff)), hard };
+}
+
+/** Crowd size the gates are tuned to deliver at the finish (before hazards). */
+export function targetCrowd(level: number): number {
+  return Math.round(70 + 14 * Math.min(level, 40) + 4 * Math.max(0, level - 40));
+}
+
 export function generateLevel(level: number, road: TrackBounds): LevelDef {
   const rng = createRng(level * 9973 + 17);
   const roadW = road.right - road.left;
-  const int = (min: number, max: number) => min + Math.floor(rng() * (max - min + 1));
-  // 0 at level 1, 1 around level 15 and later.
-  const diff = Math.min(1, (level - 1) / 14);
+  const mid = (road.left + road.right) / 2;
+  const between = (min: number, max: number) => min + rng() * (max - min);
+  const { diff, hard } = difficultyOf(level);
 
-  const pickGate = (good: boolean): GateDef => {
-    if (good) {
-      return rng() < 0.35 ? { op: 'x', value: int(2, 3) } : { op: '+', value: int(5, 14 + level * 2) };
-    }
-    return rng() < 0.3 ? { op: '÷', value: 2 } : { op: '-', value: int(3, 8 + level * 2) };
+  const gateRows = 6 + Math.min(4, Math.floor(level / 4));
+  // The gates pull par toward a smooth curve that ends at targetCrowd, plus
+  // headroom for what the hazards will take on the way.
+  const hazardTax = 1 + 0.12 * (gateRows - 1) * (0.6 + diff);
+  const goal = targetCrowd(level) * hazardTax;
+  const want = (row: number) => START_COUNT * Math.pow(goal / START_COUNT, (row + 1) / gateRows);
+
+  /** Good gate that takes `par` to roughly `target`. */
+  const goodGate = (par: number, target: number): GateDef => {
+    const ratio = target / par;
+    // Multipliers feel best, so use them whenever they don't overshoot much.
+    if (ratio >= 2.6 && rng() < 0.7) return { op: 'x', value: 3 };
+    if (ratio >= 1.7 && rng() < 0.75) return { op: 'x', value: 2 };
+    return { op: '+', value: Math.max(4, Math.round((target - par) * between(0.85, 1.15))) };
   };
 
-  const gateRows = 6 + Math.min(4, Math.floor(level / 3));
+  /** Weaker good gate, so a "both good" row is a choice of how good. */
+  const weakerGate = (par: number, best: GateDef): GateDef => {
+    const gain = applyGate(par, best) - par;
+    return { op: '+', value: Math.max(2, Math.round(gain * between(0.35, 0.65))) };
+  };
+
+  const badGate = (par: number): GateDef => {
+    if (par >= 8 && rng() < 0.2 + diff * 0.15) return { op: '÷', value: 2 };
+    const bite = 0.2 + diff * 0.2 + rng() * 0.1;
+    return { op: '-', value: Math.max(3, Math.round(par * bite)) };
+  };
+
   const segments: Segment[] = [];
   let y = FIRST_SEGMENT_Y;
   let par = START_COUNT;
+  let lastEnemy = false;
+  // Enemies swing a level the most, so cap them to keep levels of the same
+  // difficulty close in feel.
+  let enemiesLeft = 1 + Math.round(diff * 2.5);
 
   for (let i = 0; i < gateRows; i++) {
-    // Usually one good and one bad gate; sometimes both good so the choice is "how good".
-    const bothGood = rng() < 0.25;
+    const best = goodGate(par, want(i));
+    const bothGood = rng() < 0.3 - diff * 0.2 - (hard ? 0.1 : 0);
+    const other = bothGood ? weakerGate(par, best) : badGate(par);
     const goodLeft = rng() < 0.5;
-    const a = pickGate(true);
-    const b = pickGate(bothGood);
-    const left = goodLeft ? a : b;
-    const right = goodLeft ? b : a;
+    const left = goodLeft ? best : other;
+    const right = goodLeft ? other : best;
     segments.push({ kind: 'gates', y, left, right });
-    par = Math.max(applyGate(par, left), applyGate(par, right));
+    par = applyGate(par, best);
     y += SEGMENT_SPACING;
 
     // A hazard after every gate row except the last one, which leads into the finish.
     if (i === gateRows - 1) break;
     const roll = rng();
-    // Enemies get more common as levels go up, and never twice in a row early on.
-    const enemyChance = 0.25 + diff * 0.2;
-    if (i >= 1 && roll < enemyChance) {
+    const enemyChance = (0.2 + diff * 0.2) * (lastEnemy && diff < 0.5 ? 0 : 1);
+    lastEnemy = false;
+    if (i >= 1 && enemiesLeft > 0 && roll < enemyChance) {
+      enemiesLeft--;
       // Sized from what a good player has by now, so it always bites.
-      const size = Math.max(3, Math.round(par * (0.25 + diff * 0.35 + rng() * 0.1)));
-      const spread = roadW * 0.25;
-      segments.push({ kind: 'enemy', y, x: (road.left + road.right) / 2 + (rng() * 2 - 1) * spread * 0.5, count: size });
+      const size = Math.max(3, Math.round(par * (0.15 + diff * 0.2 + rng() * 0.08)));
+      segments.push({ kind: 'enemy', y, x: mid + (rng() * 2 - 1) * roadW * 0.125, count: size });
       par -= size;
+      lastEnemy = true;
     } else if (roll < enemyChance + (1 - enemyChance) / 2) {
       const radius = 30 + Math.round(diff * 8);
-      const amp = roadW / 2 - radius - 10;
       segments.push({
         kind: 'saw',
         y,
-        x: (road.left + road.right) / 2,
-        amp,
-        speed: 1.6 + diff * 1.6 + rng() * 0.4,
+        x: mid,
+        amp: roadW / 2 - radius - 10,
+        speed: 1.5 + diff * 1.8 + rng() * 0.4,
         phase: rng() * Math.PI * 2,
         radius,
       });
       par = Math.round(par * 0.92);
     } else {
       // Hole on one side, or in the middle on later levels.
-      const w = Math.round(roadW * (0.36 + diff * 0.1));
+      const w = Math.round(roadW * (0.34 + diff * 0.12));
       const where = rng();
       let x: number;
-      if (diff > 0.3 && where < 0.33) x = (road.left + road.right) / 2 - w / 2;
+      if (diff > 0.3 && where < 0.33) x = mid - w / 2;
       else if (where < 0.66) x = road.left;
       else x = road.right - w;
       segments.push({ kind: 'hole', y, x, w, h: 130 });
@@ -167,7 +213,7 @@ export function generateLevel(level: number, road: TrackBounds): LevelDef {
   }
 
   const finishY = y;
-  return { level, segments, finishY, ladder: buildLadder(par), par };
+  return { level, segments, finishY, ladder: buildLadder(par), par, difficulty: diff, hard };
 }
 
 /**

@@ -59,6 +59,11 @@ export class BootScene extends Phaser.Scene {
     g.fillStyle(0x8a90a6).fillCircle(32, 32, 16).fillStyle(0x3a3f52).fillCircle(32, 32, 6);
     g.generateTexture('saw', 64, 64);
 
+    // Coin: gold disc with a rim and a shine.
+    g.clear().fillStyle(0xb8860b).fillCircle(16, 16, 16).fillStyle(0xffd23f).fillCircle(16, 16, 12);
+    g.fillStyle(0xfff3b0).fillRoundedRect(10, 8, 5, 12, 2);
+    g.generateTexture('coin', 32, 32);
+
     // Soft particle.
     g.clear().fillStyle(0xffffff).fillCircle(6, 6, 6);
     g.generateTexture('dot', 12, 12);

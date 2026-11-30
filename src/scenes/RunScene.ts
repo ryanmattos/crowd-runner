@@ -11,6 +11,7 @@ import {
   type LevelDef,
   type SawDef,
 } from '../run/levelGen';
+import { lossCoins, skinById, startBonus, winCoins } from '../meta/economy';
 import { SaveManager } from '../save/SaveManager';
 
 /**
@@ -33,6 +34,7 @@ export interface RunResult {
   won: boolean;
   /** Highest ladder step reached (1 when the crowd only crossed the finish). */
   multiplier: number;
+  /** Coins earned, with the coin upgrade applied (consolation coins on a loss). */
   coins: number;
 }
 
@@ -98,6 +100,7 @@ export class RunScene extends Phaser.Scene {
   private distance = 0;
   private elapsed = 0;
   private phase: Phase = 'run';
+  private crowdColor: number = COLORS.crowd;
 
   // Crowd: pooled sprites; each one eases from its current offset to its slot.
   private runners: Phaser.GameObjects.Image[] = [];
@@ -136,7 +139,9 @@ export class RunScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.count = START_COUNT;
+    const save = SaveManager.state;
+    this.crowdColor = skinById(save.skin).color;
+    this.count = START_COUNT + startBonus(save.upgrades.start);
     this.crowdX = this.targetX = this.cx = GAME_WIDTH / 2;
     this.distance = 0;
     this.elapsed = 0;
@@ -160,7 +165,7 @@ export class RunScene extends Phaser.Scene {
     // Dev-only handle for playtest scripts; stripped from production builds.
     if (import.meta.env.DEV) (window as unknown as { __run: RunScene }).__run = this;
 
-    this.level = generateLevel(SaveManager.state.level, { left: ROAD_LEFT, right: ROAD_RIGHT });
+    this.level = generateLevel(save.level, { left: ROAD_LEFT, right: ROAD_RIGHT });
 
     this.drawRoad();
     this.buildLevel();
@@ -173,10 +178,10 @@ export class RunScene extends Phaser.Scene {
       .setDepth(20);
 
     this.add
-      .text(GAME_WIDTH / 2, 40, `LEVEL ${this.level.level}`, {
+      .text(GAME_WIDTH / 2, 40, `LEVEL ${this.level.level}${this.level.hard ? '  ·  HARD' : ''}`, {
         fontFamily: FONT,
         fontSize: '28px',
-        color: COLORS.text,
+        color: this.level.hard ? '#ff4f7b' : COLORS.text,
         stroke: '#000000',
         strokeThickness: 5,
       })
@@ -319,7 +324,7 @@ export class RunScene extends Phaser.Scene {
       const stayers: Phaser.GameObjects.Image[] = [];
       for (let k = 0; k < STAYERS_PER_STEP; k++) {
         const sx = GAME_WIDTH / 2 + (k - (STAYERS_PER_STEP - 1) / 2) * ((w - 60) / STAYERS_PER_STEP);
-        const img = this.add.image(sx, 0, 'runner').setTint(COLORS.crowd).setVisible(false).setDepth(4);
+        const img = this.add.image(sx, 0, 'runner').setTint(this.crowdColor).setVisible(false).setDepth(4);
         stayers.push(this.scroll(img, mid - 30));
       }
       this.steps.push({ trackY, mult: step.mult, cost: step.cost, stayers, band });
@@ -328,7 +333,7 @@ export class RunScene extends Phaser.Scene {
 
   private buildCrowd(): void {
     for (let i = 0; i < MAX_VISIBLE; i++) {
-      this.runners.push(this.add.image(0, 0, 'runner').setTint(COLORS.crowd).setVisible(false).setDepth(6));
+      this.runners.push(this.add.image(0, 0, 'runner').setTint(this.crowdColor).setVisible(false).setDepth(6));
     }
   }
 
@@ -346,7 +351,7 @@ export class RunScene extends Phaser.Scene {
           emitting: false,
         })
         .setDepth(9);
-    this.popBlue = pop(COLORS.crowd);
+    this.popBlue = pop(this.crowdColor);
     this.popRed = pop(COLORS.bad);
     this.bigText = this.add
       .text(GAME_WIDTH / 2, 170, '', { fontFamily: FONT, fontSize: '96px', color: COLORS.accent, stroke: '#000000', strokeThickness: 10 })
@@ -421,7 +426,7 @@ export class RunScene extends Phaser.Scene {
     const g = this.ghosts[this.ghostIdx];
     this.ghostIdx = (this.ghostIdx + 1) % GHOSTS;
     this.tweens.killTweensOf(g);
-    g.setPosition(x, y).setVisible(true).setAlpha(1).setScale(1).setAngle(0).setTint(COLORS.crowd);
+    g.setPosition(x, y).setVisible(true).setAlpha(1).setScale(1).setAngle(0).setTint(this.crowdColor);
     if (how === 'fall') {
       this.tweens.add({ targets: g, scale: 0.15, alpha: 0.2, angle: 180, duration: 320, ease: 'Quad.In', onComplete: () => g.setVisible(false) });
     } else {
@@ -656,7 +661,7 @@ export class RunScene extends Phaser.Scene {
     this.phase = 'over';
     this.cameras.main.shake(160, 0.006);
     this.flashText(`x${this.multiplier}!`, 1.3);
-    const coins = Math.round(this.arrived * this.multiplier);
+    const coins = winCoins(this.level.level, this.multiplier, SaveManager.state.upgrades.coins);
     this.endRun({ count: this.arrived, level: this.level.level, won: true, multiplier: this.multiplier, coins }, 1100);
   }
 
@@ -665,7 +670,9 @@ export class RunScene extends Phaser.Scene {
     this.count = 0;
     this.layoutCrowd();
     this.cameras.main.shake(200, 0.008);
-    this.endRun({ count: 0, level: this.level.level, won: false, multiplier: 1, coins: 0 }, 700);
+    const progress = this.distance / this.level.finishY;
+    const coins = lossCoins(this.level.level, progress, SaveManager.state.upgrades.coins);
+    this.endRun({ count: 0, level: this.level.level, won: false, multiplier: 1, coins }, 700);
   }
 
   private flashText(text: string, scale: number): void {

@@ -9,6 +9,7 @@ npm install
 npm run dev        # local dev server (uses the local SDK fallback)
 npm run build      # typecheck + production build + Playables bundle check
 npm run preview    # serve dist/
+npm run balance    # bot-simulated difficulty curve + coin economy (add `-- 50` for more levels)
 ```
 
 `npm run build` ends with `scripts/check-bundle.mjs`, which fails on bad file
@@ -24,7 +25,10 @@ src/
   platform/ytgame.d.ts    SDK typings
   save/SaveManager.ts     versioned save data + migrations
   run/levelGen.ts         seeded level generator: gates, saws, holes, enemy crowds, ladder
-  scenes/                 Boot → Menu → Run → Result
+  meta/economy.ts         coin rewards, upgrade prices, skins (pure data, used by the balance sim)
+  meta/shop.ts            purchase rules as pure save -> patch functions
+  scenes/                 Boot → Menu ⇄ Shop, Menu → Run → Result
+  ui/CoinCounter.ts       coin pill
   ui/Button.ts            tappable button
   util/rng.ts             seeded PRNG for level generation
 ```
@@ -51,6 +55,30 @@ hole on one side, or a red crowd that swarms your lane and cancels out one for
 one. Past the finish line the crowd climbs a ladder from x1.5 to x5, leaving
 runners on each step; coins are `arrived × highest step`. Ladder costs come
 from the level's `par` (best gate choices), so a perfect run reaches about x4.
+
+### Difficulty curve
+
+`difficultyOf(level)` ramps fast then flattens (0 at level 1, ~0.55 at 10,
+~0.8 at 20) with a sawtooth on top: every 5th level is **HARD** (+0.2) and the
+one after is a breather (−0.12). Gate values are not random ranges any more:
+each good gate pulls the crowd toward a smooth curve that ends at
+`targetCrowd(level)`, so levels of the same number feel alike instead of
+swinging from 50 to 2,600 runners. Enemy crowds are capped per level.
+
+`npm run balance` plays every level with bots (casual: 80% best gate, good:
+92%) and prints win rate and average ladder step, then plays a casual bot
+through 50 levels buying the cheapest upgrade, to check upgrade pacing.
+
+### Coins and meta-progression
+
+- Win: `(10 + 3 × level) × ladder step × coin bonus`. The result screen's
+  rewarded ad triples it.
+- Loss: up to 40% of the base, scaled by distance covered, so every run pays something.
+- Upgrades: **START CROWD** (+5 runners per level, 10 levels) and **COIN BONUS**
+  (+10% per level, 15 levels), with prices growing ~1.5× per level.
+- Skins: bought with coins, or **SUNSET**, unlocked by watching 3 rewarded ads.
+- Save is v2 (`upgrades`, `skins`, `skin`, `skinAds`); v1 saves migrate and
+  every field is clamped on load.
 
 In a dev build `window.__run` is the running `RunScene`, for playtest scripts.
 
