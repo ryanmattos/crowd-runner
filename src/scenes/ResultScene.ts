@@ -1,0 +1,70 @@
+import Phaser from 'phaser';
+import { COLORS, GAME_WIDTH, REWARD_IDS, SCENES } from '../config';
+import { Platform } from '../platform/Platform';
+import { SaveManager } from '../save/SaveManager';
+import { makeButton } from '../ui/Button';
+import type { RunResult } from './RunScene';
+
+const INTERSTITIAL_EVERY = 3;
+
+export class ResultScene extends Phaser.Scene {
+  private result!: RunResult;
+  private claimed = false;
+
+  constructor() {
+    super(SCENES.result);
+  }
+
+  init(data: RunResult): void {
+    this.result = data;
+    this.claimed = false;
+  }
+
+  create(): void {
+    const { count, won } = this.result;
+    const cx = GAME_WIDTH / 2;
+    const reward = won ? count : 0;
+
+    this.add
+      .text(cx, 220, won ? 'YOU WIN!' : 'CROWD LOST', {
+        fontFamily: 'Arial Black, Arial, sans-serif',
+        fontSize: '64px',
+        color: won ? COLORS.accent : '#ff4f7b',
+        stroke: '#000000',
+        strokeThickness: 8,
+      })
+      .setOrigin(0.5);
+
+    const coinsText = this.add
+      .text(cx, 340, `+${reward} coins`, { fontFamily: 'Arial Black, Arial, sans-serif', fontSize: '40px', color: COLORS.text })
+      .setOrigin(0.5);
+
+    if (won) Platform.sendScore(count);
+
+    const finish = async (multiplier: number) => {
+      if (this.claimed) return;
+      this.claimed = true;
+      const s = SaveManager.state;
+      await SaveManager.update({
+        coins: s.coins + reward * multiplier,
+        bestScore: Math.max(s.bestScore, count),
+        level: won ? s.level + 1 : s.level,
+      });
+      if (won && s.level % INTERSTITIAL_EVERY === 0) await Platform.requestInterstitialAd();
+      this.scene.start(SCENES.menu);
+    };
+
+    if (won && reward > 0) {
+      makeButton(this, cx, 560, '▶ x3 COINS', 0xffb000, async () => {
+        if (this.claimed) return;
+        const ok = await Platform.requestRewardedAd(REWARD_IDS.resultMultiplier);
+        if (ok) {
+          coinsText.setText(`+${reward * 3} coins`);
+          await finish(3);
+        }
+      }, 360);
+    }
+
+    makeButton(this, cx, 700, won ? 'CONTINUE' : 'TRY AGAIN', 0x7a5cff, () => void finish(1), 360);
+  }
+}

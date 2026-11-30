@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>Crowd Runner</title>
+    <style>
+      html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #1b1035; overflow: hidden; touch-action: none; }
+      #game { width: 100%; height: 100%; }
+    </style>
+    <!-- The Playables SDK must load before any game code. Outside YouTube the
+         game falls back to a local stub (see src/platform/Platform.ts). -->
+    <script src="https://www.youtube.com/game_api/v1"></script>
+  </head>
+  <body>
+    <div id="game"></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
