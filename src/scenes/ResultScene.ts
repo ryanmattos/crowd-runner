@@ -4,7 +4,11 @@ import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
 import { makeButton } from '../ui/Button';
 import { Sfx } from '../audio/Sfx';
+import { playerLevelOf, UPGRADES, UPGRADE_IDS } from '../meta/economy';
+import { fmt, fmtMult } from '../util/format';
 import type { RunResult } from './RunScene';
+
+const FONT = 'Arial Black, Arial, sans-serif';
 
 const INTERSTITIAL_EVERY = 3;
 
@@ -22,13 +26,13 @@ export class ResultScene extends Phaser.Scene {
   }
 
   create(): void {
-    const { count, won, multiplier, coins } = this.result;
+    const { count, won, multiplier, coins, xp, peak, crits, jackpots } = this.result;
     const cx = GAME_WIDTH / 2;
     const reward = coins;
 
     const title = this.add
       .text(cx, 220, won ? 'YOU WIN!' : 'CROWD LOST', {
-        fontFamily: 'Arial Black, Arial, sans-serif',
+        fontFamily: FONT,
         fontSize: '64px',
         color: won ? COLORS.accent : '#ff4f7b',
         stroke: '#000000',
@@ -44,18 +48,27 @@ export class ResultScene extends Phaser.Scene {
 
     if (won) {
       this.add
-        .text(cx, 290, `${count} arrived · x${multiplier} ladder`, { fontFamily: 'Arial Black, Arial, sans-serif', fontSize: '28px', color: COLORS.text })
+        .text(cx, 290, `${fmt(count)} arrived · x${fmtMult(multiplier)} ladder`, { fontFamily: FONT, fontSize: '28px', color: COLORS.text })
         .setOrigin(0.5)
         .setAlpha(0.8);
     }
+    // Run highlights: the numbers worth bragging about.
+    const bits = [`PEAK ${fmt(peak)}`];
+    if (crits) bits.push(`${crits} CRIT${crits > 1 ? 'S' : ''}`);
+    if (jackpots) bits.push(`${jackpots} JACKPOT${jackpots > 1 ? 'S' : ''}!`);
+    this.add
+      .text(cx, 430, bits.join('  ·  '), { fontFamily: FONT, fontSize: '24px', color: jackpots ? '#ffd23f' : '#c9b8ff' })
+      .setOrigin(0.5);
+
+    this.xpBar(485, xp);
 
     const coinsText = this.add
-      .text(cx, 350, '+0 coins', { fontFamily: 'Arial Black, Arial, sans-serif', fontSize: '40px', color: COLORS.text })
+      .text(cx, 350, '+0 coins', { fontFamily: FONT, fontSize: '40px', color: COLORS.text })
       .setOrigin(0.5);
     this.countUp(coinsText, 0, reward, 300);
     if (!won && reward > 0) {
       this.add
-        .text(cx, 400, 'for the distance you made', { fontFamily: 'Arial, sans-serif', fontSize: '22px', color: COLORS.text })
+        .text(cx, 395, 'for the distance you made', { fontFamily: 'Arial, sans-serif', fontSize: '22px', color: COLORS.text })
         .setOrigin(0.5)
         .setAlpha(0.7);
     }
@@ -68,6 +81,7 @@ export class ResultScene extends Phaser.Scene {
       const s = SaveManager.state;
       await SaveManager.update({
         coins: s.coins + reward * multiplier,
+        xp: s.xp + xp,
         bestScore: Math.max(s.bestScore, count),
         level: won ? s.level + 1 : s.level,
       });
@@ -76,7 +90,7 @@ export class ResultScene extends Phaser.Scene {
     };
 
     if (won && reward > 0) {
-      makeButton(this, cx, 560, '▶ x3 COINS', 0xffb000, async () => {
+      makeButton(this, cx, 690, '▶ x3 COINS', 0xffb000, async () => {
         if (this.claimed) return;
         const ok = await Platform.requestRewardedAd(REWARD_IDS.resultMultiplier);
         if (ok) {
@@ -89,13 +103,66 @@ export class ResultScene extends Phaser.Scene {
       }, 360);
     }
 
-    makeButton(this, cx, 700, won ? 'CONTINUE' : 'TRY AGAIN', 0x7a5cff, () => void finish(1), 360);
+    makeButton(this, cx, 810, won ? 'CONTINUE' : 'TRY AGAIN', 0x7a5cff, () => void finish(1), 360);
+  }
+
+  /**
+   * Player XP bar that fills with this run's XP. Crossing a level shows a
+   * LEVEL UP banner and any perk it unlocks, which is the nudge to open the shop.
+   */
+  private xpBar(y: number, gained: number): void {
+    const cx = GAME_WIDTH / 2;
+    const before = playerLevelOf(SaveManager.state.xp);
+    const after = playerLevelOf(SaveManager.state.xp + gained);
+    const w = 300;
+    const left = cx - w / 2 - 20;
+    const badge = this.add.text(left - 12, y, `LV ${before.level}`, { fontFamily: FONT, fontSize: '24px', color: '#7ef0ff' }).setOrigin(1, 0.5);
+    this.add.rectangle(cx, y, w, 18, 0xffffff, 0.15);
+    const fill = this.add.rectangle(left, y, (w * before.into) / before.need, 18, 0x7ef0ff).setOrigin(0, 0.5);
+    this.add.text(left + w + 12, y, `+${fmt(gained)} XP`, { fontFamily: FONT, fontSize: '20px', color: '#ffffff' }).setOrigin(0, 0.5).setAlpha(0.8);
+
+    const ups = after.level - before.level;
+    const end = ups > 0 ? w : (w * after.into) / after.need;
+    this.tweens.add({
+      targets: fill,
+      width: end,
+      delay: 500,
+      duration: 600,
+      ease: 'Cubic.Out',
+      onComplete: () => {
+        if (ups <= 0) return;
+        badge.setText(`LV ${after.level}`);
+        fill.width = (w * after.into) / after.need;
+        this.levelUpBanner(before.level, after.level, y);
+      },
+    });
+  }
+
+  private levelUpBanner(from: number, to: number, y: number): void {
+    Sfx.levelUp();
+    this.celebrate();
+    const unlocked = UPGRADE_IDS.filter((id) => UPGRADES[id].unlockAt > from && UPGRADES[id].unlockAt <= to).map((id) => UPGRADES[id].name);
+    const lines = [`LEVEL UP! LV ${to}`, '+8% crowd · +5% coins'];
+    if (unlocked.length) lines.push(`NEW PERK: ${unlocked.join(', ')}`);
+    const t = this.add
+      .text(GAME_WIDTH / 2, y + 30, lines.join('\n'), {
+        fontFamily: FONT,
+        fontSize: '24px',
+        color: '#7ef0ff',
+        align: 'center',
+        stroke: '#000000',
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5, 0)
+      .setScale(0.2)
+      .setDepth(10);
+    this.tweens.add({ targets: t, scale: 1, duration: 300, ease: 'Back.Out' });
   }
 
   /** Ticks the coin total up with a coin sound and a little coin shower. */
   private countUp(text: Phaser.GameObjects.Text, from: number, to: number, delay: number): void {
     if (to <= from) {
-      text.setText(`+${to} coins`);
+      text.setText(`+${fmt(to)} coins`);
       return;
     }
     const state = { v: from };
@@ -110,7 +177,7 @@ export class ResultScene extends Phaser.Scene {
         const v = Math.round(state.v);
         if (v === shown) return;
         shown = v;
-        text.setText(`+${v} coins`);
+        text.setText(`+${fmt(v)} coins`);
         Sfx.coin((v - from) / (to - from));
         this.flyCoin(text.x + Phaser.Math.Between(-140, 140), text.y);
       },

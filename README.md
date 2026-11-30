@@ -68,18 +68,34 @@ swinging from 50 to 2,600 runners. Enemy crowds are capped per level.
 
 `npm run balance` plays every level with bots (casual: 80% best gate, good:
 92%) and prints win rate and average ladder step, then plays a casual bot
-through 50 levels buying the cheapest upgrade, to check upgrade pacing.
+through 50 levels buying the cheapest unlocked perk, with crits, `?` gates
+and level scale, to check perk pacing.
 
 ### Coins and meta-progression
 
-- Win: `(10 + 3 × level) × ladder step × coin bonus`. The result screen's
-  rewarded ad triples it.
+- Win: `baseCoins(level) × ladder step × coin bonus × player level bonus`,
+  where `baseCoins` grows ~6% a level. The result screen's rewarded ad triples it.
 - Loss: up to 40% of the base, scaled by distance covered, so every run pays something.
-- Upgrades: **START CROWD** (+5 runners per level, 10 levels) and **COIN BONUS**
-  (+10% per level, 15 levels), with prices growing ~1.5× per level.
+- **Player level (XP):** every run gives XP (more for higher ladder steps).
+  Each player level adds +8% starting crowd and +5% coins, and some levels
+  unlock perks (CRIT CHANCE at 2, CRIT POWER at 3, LUCK at 5). The result
+  screen fills the XP bar and shows LEVEL UP / NEW PERK.
+- **Perks** scale like an idle game (exponential prices, big effects):
+  START CROWD (`5·L·1.16^L` extra runners, 40 levels), CRIT CHANCE (5% → 35%),
+  CRIT POWER (x2 → x5), LUCK (better `?` gates, JACKPOT 1% → 11%) and COIN
+  BONUS (`1.08^L`, 30 levels).
+- **Big numbers and RNG:** good gates can **CRIT** (the gain is multiplied by
+  CRIT POWER). `?` gates roll at pickup: ÷3, ÷2, x2, x3, x5, x10 or a rare
+  **JACKPOT x50**. The ladder now goes past x5 up to x6, x8, x10, x15, x20;
+  those steps cost 1.7x each and are only reached with crits, jackpots or a
+  strong START CROWD. Numbers show as K/M/B (`util/format.ts`).
+- **Level scale:** gates multiply, so a 10x start would mean a 10x finish.
+  `levelScale(start) = (start/10)^0.85` scales every absolute amount in the
+  level (±N gates, enemies, par, ladder costs) so a bigger start keeps an edge
+  without making levels trivial, and the numbers on screen keep growing.
 - Skins: bought with coins, or **SUNSET**, unlocked by watching 3 rewarded ads.
-- Save is v2 (`upgrades`, `skins`, `skin`, `skinAds`); v1 saves migrate and
-  every field is clamped on load.
+- Save is v3 (`xp` plus the new perk levels); v1/v2 saves migrate (XP is
+  seeded from the level reached) and every field is clamped on load.
 
 In a dev build `window.__run` is the running `RunScene`, for playtest scripts.
 
