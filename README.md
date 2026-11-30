@@ -23,6 +23,7 @@ src/
   platform/Platform.ts    YouTube Playables SDK wrapper with local fallback
   platform/ytgame.d.ts    SDK typings
   save/SaveManager.ts     versioned save data + migrations
+  run/levelGen.ts         seeded level generator: gates, saws, holes, enemy crowds, ladder
   scenes/                 Boot → Menu → Run → Result
   ui/Button.ts            tappable button
   util/rng.ts             seeded PRNG for level generation
@@ -42,5 +43,15 @@ src/
   `isAudioEnabled`). Phaser's Page Visibility handlers are removed.
 - No network calls other than the SDK. `base: './'` keeps every path relative.
 - Rewarded ads can be unavailable, so every reward button must work when the ad returns `false`.
+
+## A level
+
+Gates in pairs, with a hazard between rows: a saw sliding across the road, a
+hole on one side, or a red crowd that swarms your lane and cancels out one for
+one. Past the finish line the crowd climbs a ladder from x1.5 to x5, leaving
+runners on each step; coins are `arrived × highest step`. Ladder costs come
+from the level's `par` (best gate choices), so a perfect run reaches about x4.
+
+In a dev build `window.__run` is the running `RunScene`, for playtest scripts.
 
 In a dev build you can test pause from the console: `__platform.setPaused(true)`.

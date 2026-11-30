@@ -43,6 +43,22 @@ export class BootScene extends Phaser.Scene {
     g.clear().fillStyle(0xffffff, 0.85).fillRoundedRect(0, 0, 200, 90, 18);
     g.generateTexture('gate', 200, 90);
 
+    // Saw blade: toothed disc with a hub, so the spin reads.
+    // Drawn as a disc plus one triangle per tooth (concave polygons triangulate badly).
+    const teeth = 12;
+    g.clear().fillStyle(0xd9dde8).fillCircle(32, 32, 25);
+    for (let i = 0; i < teeth; i++) {
+      const a = (i / teeth) * Math.PI * 2;
+      const b = a + Math.PI / teeth;
+      g.fillTriangle(
+        32 + Math.cos(a) * 22, 32 + Math.sin(a) * 22,
+        32 + Math.cos(b) * 22, 32 + Math.sin(b) * 22,
+        32 + Math.cos(a) * 32, 32 + Math.sin(a) * 32,
+      );
+    }
+    g.fillStyle(0x8a90a6).fillCircle(32, 32, 16).fillStyle(0x3a3f52).fillCircle(32, 32, 6);
+    g.generateTexture('saw', 64, 64);
+
     // Soft particle.
     g.clear().fillStyle(0xffffff).fillCircle(6, 6, 6);
     g.generateTexture('dot', 12, 12);
