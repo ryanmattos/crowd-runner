@@ -1,5 +1,6 @@
 import { createRng } from '../util/rng';
 import { biomeOf, eventOf, type BiomeId, type EventId } from './biomes';
+import { WEAPON_TYPES, type WeaponType } from './loadout';
 
 /**
  * Seeded level generator. Pure data, no Phaser: the same level number always
@@ -63,6 +64,8 @@ export interface EnemyDef {
   y: number;
   x: number;
   count: number;
+  /** Elite: bigger, glows gold, drops a run perk when beaten (see run/loadout). */
+  elite?: boolean;
 }
 
 /** Laser fence across the road with one sliding gap: aim for the gap. */
@@ -131,6 +134,14 @@ export interface PowerDef {
   x: number;
 }
 
+/** Weapon crate: equips that weapon, or levels up the one you carry. */
+export interface WeaponDef {
+  kind: 'weapon';
+  type: WeaponType;
+  y: number;
+  x: number;
+}
+
 /** Gold rush coin on the road. */
 export interface CoinDef {
   kind: 'coin';
@@ -139,7 +150,7 @@ export interface CoinDef {
 }
 
 export type Hazard = SawDef | HoleDef | EnemyDef | LaserDef | LavaDef | IceDef | SpinnerDef | BlackHoleDef;
-export type Segment = GateRowDef | Hazard | CoinDef | PowerDef;
+export type Segment = GateRowDef | Hazard | CoinDef | PowerDef | WeaponDef;
 
 /** Giant boss at the end of HARD levels. Beat it to get a chest. */
 export interface BossDef {
@@ -407,6 +418,38 @@ function generateBase(level: number, road: TrackBounds): LevelDef {
         y: rows[r].y + SEGMENT_SPACING / 2,
         x: Math.round(road.left + 60 + powerRng() * (roadW - 120)),
       });
+    }
+  }
+
+  // Weapon crates from level 2, on rows without a power-up (own RNG, so the
+  // rest of the level stays the same). Later levels get a second one.
+  const weaponRng = createRng(level * 4513 + 29);
+  if (level >= 2) {
+    const rows = segments.filter((q): q is GateRowDef => q.kind === 'gates').slice(0, -1);
+    const taken = new Set(segments.filter((q) => q.kind === 'power').map((q) => q.y - SEGMENT_SPACING / 2));
+    const free = rows.filter((r) => !taken.has(r.y));
+    const n = Math.min(free.length, level >= 6 ? 2 : 1);
+    const picked = new Set<number>();
+    while (picked.size < n) picked.add(Math.floor(weaponRng() * free.length));
+    for (const r of picked) {
+      segments.push({
+        kind: 'weapon',
+        type: WEAPON_TYPES[Math.floor(weaponRng() * WEAPON_TYPES.length)],
+        y: free[r].y + SEGMENT_SPACING / 2,
+        x: Math.round(road.left + 60 + weaponRng() * (roadW - 120)),
+      });
+    }
+  }
+
+  // Elites from level 4: about a third of enemy groups are 30% bigger and
+  // drop a perk for the rest of the run when beaten.
+  const eliteRng = createRng(level * 6007 + 11);
+  if (level >= 4) {
+    for (const q of segments) {
+      if (q.kind === 'enemy' && eliteRng() < 0.28 + Math.min(0.12, level * 0.004)) {
+        q.elite = true;
+        q.count = Math.round(q.count * 1.3);
+      }
     }
   }
 

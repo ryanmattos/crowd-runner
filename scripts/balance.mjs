@@ -52,6 +52,8 @@ try {
         if (rng() < bot.grab) power = s.type;
         continue;
       }
+      // Weapons only make a level easier; the sim leaves them out (conservative).
+      if (s.kind === 'weapon') continue;
       if (power && s.kind !== 'gates' && s.kind !== 'coin') {
         const helps = power === 'shield' || power === 'giant' ? s.kind !== 'enemy' || power === 'giant' : power === 'flame' && s.kind === 'enemy';
         if (helps) {

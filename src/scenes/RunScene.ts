@@ -22,7 +22,24 @@ import {
   type PowerType,
   type SawDef,
   type SpinnerDef,
+  type WeaponDef,
 } from '../run/levelGen';
+import {
+  BOSS_DMG,
+  DROPS,
+  ELITE_DROP,
+  MAX_WEAPON_LV,
+  MIGHT_MAX,
+  MIGHT_STEP,
+  RECRUIT_MAX,
+  RECRUIT_STEP,
+  SWIFT_MAX,
+  SWIFT_STEP,
+  WEAPONS,
+  weaponStats,
+  type DropType,
+  type WeaponType,
+} from '../run/loadout';
 import { biomeOf, EVENTS } from '../run/biomes';
 import { BiomeView } from '../run/BiomeView';
 import {
@@ -99,6 +116,8 @@ const POWERS: Record<PowerType, { name: string; color: number; css: string; ms: 
   giant: { name: 'GIANT', color: 0xffd23f, css: '#ffd23f', ms: 4500 },
 };
 const BULLETS = 14;
+const BOLTS = 24;
+const ELITE_GOLD = 0xffd23f;
 
 const LADDER_SPEED = 240;
 const MAX_VISIBLE = 150;
@@ -196,6 +215,38 @@ interface Enemy {
   done: boolean;
   /** Shooters: ms until the next shot. */
   reload: number;
+  elite: boolean;
+  /** Fractional weapon damage not applied yet (laser ticks). */
+  acc: number;
+  /** Elite only: gold ring under the group and the "drops X" tag. */
+  ring: Phaser.GameObjects.Image | null;
+  tag: Phaser.GameObjects.Text | null;
+}
+
+interface Crate {
+  def: WeaponDef;
+  sprite: Phaser.GameObjects.Image;
+  halo: Phaser.GameObjects.Image;
+  tag: Phaser.GameObjects.Text;
+  done: boolean;
+}
+
+/** Pooled projectile: blaster bolt or homing rocket. */
+interface Bolt {
+  img: Phaser.GameObjects.Image;
+  live: boolean;
+  rocket: boolean;
+  target: Enemy | null;
+  boss: boolean;
+  vx: number;
+  vy: number;
+  dmg: number;
+}
+
+/** Tesla arc: a chain of points that flickers for a moment. */
+interface Arc {
+  pts: number[];
+  life: number;
 }
 
 interface Power {
@@ -225,6 +276,8 @@ interface Boss {
   shock: Phaser.GameObjects.Image;
   slamClock: number;
   done: boolean;
+  /** Fractional weapon damage not applied yet. */
+  acc: number;
 }
 
 interface Step {
@@ -289,6 +342,27 @@ export class RunScene extends Phaser.Scene {
   private flames!: Phaser.GameObjects.Particles.ParticleEmitter;
   private blockClock = 0;
   private enemies: Enemy[] = [];
+
+  // In-run loadout: weapon (levels up through crates and drops) and elite perks.
+  private weapon: WeaponType | null = null;
+  private weaponLv = 0;
+  private weaponClock = 0;
+  /** Damage per runner (MIGHT), share of beaten foes that join (RECRUIT), dodge chance (SWIFT). */
+  private might = 1;
+  private recruit = 0;
+  private dodge = 0;
+  private dodgeClock = 0;
+  private crates: Crate[] = [];
+  private bolts: Bolt[] = [];
+  private arcs: Arc[] = [];
+  private zaps!: Phaser.GameObjects.Graphics;
+  private beam!: Phaser.GameObjects.Rectangle;
+  private beamCore!: Phaser.GameObjects.Rectangle;
+  private beamHit!: Phaser.GameObjects.Image;
+  private weaponIcon!: Phaser.GameObjects.Image;
+  private weaponText!: Phaser.GameObjects.Text;
+  private weaponPips!: Phaser.GameObjects.Text;
+  private perkText!: Phaser.GameObjects.Text;
 
   // Battle state.
   private battle: Enemy | null = null;
@@ -389,6 +463,16 @@ export class RunScene extends Phaser.Scene {
     this.powerLeft = 0;
     this.blockClock = 0;
     this.enemies = [];
+    this.weapon = null;
+    this.weaponLv = 0;
+    this.weaponClock = 0;
+    this.might = 1;
+    this.recruit = 0;
+    this.dodge = 0;
+    this.dodgeClock = 0;
+    this.crates = [];
+    this.bolts = [];
+    this.arcs = [];
     this.battle = null;
     this.battleClock = 0;
     this.slashes = [];
@@ -553,6 +637,9 @@ export class RunScene extends Phaser.Scene {
           this.powers.push({ def: seg, sprite, done: false });
           break;
         }
+        case 'weapon':
+          this.makeCrate(seg);
+          break;
         case 'coin':
           this.roadCoins.push({ def: seg, sprite: this.scroll(this.add.image(seg.x, 0, 'coin').setDepth(5), seg.y), done: false });
           break;
@@ -562,6 +649,10 @@ export class RunScene extends Phaser.Scene {
     for (let i = 0; i < BULLETS; i++) {
       const img = this.add.image(0, 0, 'dot').setTint(0xff5cf0).setScale(1.3).setBlendMode(Phaser.BlendModes.ADD).setDepth(10).setVisible(false);
       this.bullets.push({ img, vx: 0, vy: 0, live: false });
+    }
+    for (let i = 0; i < BOLTS; i++) {
+      const img = this.add.image(0, 0, 'dot').setBlendMode(Phaser.BlendModes.ADD).setDepth(10).setVisible(false);
+      this.bolts.push({ img, live: false, rocket: false, target: null, boss: false, vx: 0, vy: 0, dmg: 0 });
     }
     for (const m of this.level.meteors) {
       const ring = this.scroll(this.add.image(m.x, 0, 'ring').setTint(0xff4f2a).setAlpha(0).setScale(METEOR_R / 32, (METEOR_R / 32) * FLATTEN).setDepth(1), m.y);
@@ -654,26 +745,40 @@ export class RunScene extends Phaser.Scene {
     const st = ENEMY_STYLE[def.type];
     const sprites: Phaser.GameObjects.Image[] = [];
     const visible = Math.min(Math.ceil(def.count / st.unit), st.max);
+    const elite = !!def.elite;
+    const grow = elite ? 1.18 : 1;
     for (let i = 0; i < visible; i++) {
       const img = this.add.image(0, -100, st.tex).setTint(st.tint).setFlipY(def.type !== 'brute').setDepth(5);
-      if (def.type === 'shooter') img.setScale(1.15);
-      if (def.type === 'brute') img.setScale(1.25);
+      img.setScale((def.type === 'shooter' ? 1.15 : def.type === 'brute' ? 1.25 : 1) * grow);
       sprites.push(img);
     }
-    const icon = def.type === 'brute' ? '■ ' : def.type === 'runner' ? '» ' : def.type === 'shooter' ? '◎ ' : '';
+    const icon = (elite ? '★ ' : '') + (def.type === 'brute' ? '■ ' : def.type === 'runner' ? '» ' : def.type === 'shooter' ? '◎ ' : '');
     const label = this.add
-      .text(0, -100, icon + fmt(def.count), { fontFamily: FONT, fontSize: '32px', color: st.label, stroke: '#000000', strokeThickness: 6 })
+      .text(0, -100, icon + fmt(def.count), { fontFamily: FONT, fontSize: elite ? '34px' : '32px', color: elite ? '#ffe14d' : st.label, stroke: '#000000', strokeThickness: 6 })
       .setOrigin(0.5)
       .setDepth(20)
       .setData('icon', icon);
-    const enemy: Enemy = { def, count: def.count, x: def.x, sprites, label, done: false, reload: 600 };
+    let ring: Phaser.GameObjects.Image | null = null;
+    let tag: Phaser.GameObjects.Text | null = null;
+    if (elite) {
+      // Gold halo ring + "DROPS X" so the reward is obvious before you commit.
+      ring = this.add.image(0, -200, 'glow_ring').setTint(ELITE_GOLD).setBlendMode(Phaser.BlendModes.ADD).setDepth(4).setVisible(false);
+      this.tweens.add({ targets: ring, alpha: { from: 1, to: 0.45 }, duration: 420, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+      const drop = DROPS[ELITE_DROP[def.type]];
+      tag = this.add
+        .text(0, -200, `ELITE · DROPS ${drop.name}`, { fontFamily: FONT, fontSize: '15px', color: drop.css, stroke: '#000000', strokeThickness: 4 })
+        .setOrigin(0.5)
+        .setDepth(20)
+        .setVisible(false);
+    }
+    const enemy: Enemy = { def, count: def.count, x: def.x, sprites, label, done: false, reload: 600, elite, acc: 0, ring, tag };
     this.enemies.push(enemy);
-    this.enemyGlows.set(enemy, glow(this, 0, -200, st.tint, 120, 0.45).setDepth(4).setVisible(false));
+    this.enemyGlows.set(enemy, glow(this, 0, -200, elite ? ELITE_GOLD : st.tint, 120, 0.45).setDepth(4).setVisible(false));
   }
 
   private enemyRadius(e: Enemy): number {
     const st = ENEMY_STYLE[e.def.type];
-    return st.spacing * Math.sqrt(Math.min(Math.ceil(e.count / st.unit), st.max));
+    return st.spacing * (e.elite ? 1.18 : 1) * Math.sqrt(Math.min(Math.ceil(e.count / st.unit), st.max));
   }
 
   private makeBoss(def: BossDef): void {
@@ -688,7 +793,7 @@ export class RunScene extends Phaser.Scene {
     const barGlow = this.add.image(0, 0, 'glow').setTint(0xff3d6e).setDisplaySize(60, 60).setBlendMode(Phaser.BlendModes.ADD).setDepth(22).setAlpha(0);
     const label = this.scroll(gradText(this, GAME_WIDTH / 2, 0, `BOSS  ${fmt(def.hp)}`, { size: 30, top: '#ffffff', bottom: '#ff8fb0' }).setDepth(21), def.y + 326);
     this.tweens.add({ targets: sprite, scaleY: 1.58, scaleX: 1.46, duration: 420, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-    this.boss = { def, hp: def.hp, sprite, barBg, bar, lag, barGlow, aura, label, shock, slamClock: 0, done: false };
+    this.boss = { def, hp: def.hp, sprite, barBg, bar, lag, barGlow, aura, label, shock, slamClock: 0, done: false, acc: 0 };
   }
 
   private makeLadder(): void {
@@ -866,6 +971,24 @@ export class RunScene extends Phaser.Scene {
       .setOrigin(0, 0.5)
       .setDepth(41);
     this.powerBar = this.add.rectangle(62, 98, 140, 8, 0xffffff).setOrigin(0, 0.5).setDepth(41).setVisible(false);
+    // Weapon + perk HUD, under the power-up one.
+    this.weaponIcon = this.add.image(36, 134, 'weapon_blaster').setScale(0.7).setDepth(41).setVisible(false);
+    this.weaponText = this.add
+      .text(62, 126, '', { fontFamily: FONT, fontSize: '20px', color: '#ffffff', stroke: '#000000', strokeThickness: 4 })
+      .setOrigin(0, 0.5)
+      .setDepth(41);
+    this.weaponPips = this.add
+      .text(62, 147, '', { fontFamily: FONT, fontSize: '14px', color: '#ffffff', stroke: '#000000', strokeThickness: 3 })
+      .setOrigin(0, 0.5)
+      .setDepth(41);
+    this.perkText = this.add
+      .text(14, 170, '', { fontFamily: FONT, fontSize: '15px', color: '#ffffff', stroke: '#000000', strokeThickness: 4, lineSpacing: 2 })
+      .setOrigin(0, 0)
+      .setDepth(41);
+    this.zaps = this.add.graphics().setDepth(11).setBlendMode(Phaser.BlendModes.ADD);
+    this.beam = this.add.rectangle(0, 0, 10, 10, 0x3ef2ff, 0.75).setOrigin(0.5, 1).setBlendMode(Phaser.BlendModes.ADD).setDepth(10).setVisible(false);
+    this.beamCore = this.add.rectangle(0, 0, 4, 10, 0xffffff, 0.95).setOrigin(0.5, 1).setDepth(10).setVisible(false);
+    this.beamHit = glow(this, 0, 0, 0x3ef2ff, 90, 0.9).setDepth(11).setVisible(false);
     this.bubble = this.add.image(0, 0, 'ring').setTint(0x5ce1ff).setBlendMode(Phaser.BlendModes.ADD).setDepth(7).setVisible(false);
     this.flames = this.add
       .particles(0, 0, 'dot', {
@@ -988,6 +1111,14 @@ export class RunScene extends Phaser.Scene {
       }
       return false;
     }
+    // SWIFT: some hits just miss.
+    if (this.dodge > 0 && Math.random() < this.dodge) {
+      if (this.dodgeClock <= 0) {
+        this.dodgeClock = 450;
+        this.floater(x, y - 30, 'DODGE', '#fff07a', 24);
+      }
+      return false;
+    }
     this.ghost(x, y, how);
     const loss = Math.max(1, Math.round(this.count / visible));
     this.count = Math.max(0, this.count - loss);
@@ -1028,6 +1159,7 @@ export class RunScene extends Phaser.Scene {
     const dt = Math.min(deltaMs, 50) / 1000;
     this.elapsed += dt;
     this.blockClock -= deltaMs;
+    this.dodgeClock -= deltaMs;
     this.updatePower(deltaMs);
     this.flushLoss(dt);
 
@@ -1050,6 +1182,7 @@ export class RunScene extends Phaser.Scene {
         this.checkHazards();
         this.checkBiomeHazards();
         this.checkPowers();
+        this.checkCrates();
         this.checkEnemies();
         this.updateShooters(deltaMs);
         this.checkBoss();
@@ -1066,6 +1199,7 @@ export class RunScene extends Phaser.Scene {
         this.updateLadder();
         break;
     }
+    this.updateWeapons(deltaMs);
   }
 
   private updateWorld(dt: number): void {
@@ -1088,8 +1222,13 @@ export class RunScene extends Phaser.Scene {
       saw.sprite.rotation += dt * 14;
     }
     for (const e of this.enemies) {
-      if (e.done) continue;
       const ey = this.screenY(e.def.y);
+      if (e.done) {
+        // Slipped past but still alive: keep scrolling it away with the road.
+        // (Skipping it froze it on screen, so it looked like it followed the crowd.)
+        if (e.count > 0 && ey < GAME_HEIGHT + 200) this.layoutEnemy(e, ey);
+        continue;
+      }
       // Enemies notice you when close and swarm toward your lane (brutes and shooters hold still).
       const st = ENEMY_STYLE[e.def.type];
       if (st.chaseRate && ey > PLAYER_Y - st.chaseFrom && this.phase === 'run') {
@@ -1102,6 +1241,7 @@ export class RunScene extends Phaser.Scene {
   private layoutEnemy(e: Enemy, ey: number): void {
     const st = ENEMY_STYLE[e.def.type];
     const visible = Math.min(Math.ceil(e.count / st.unit), st.max);
+    const spacing = st.spacing * (e.elite ? 1.18 : 1);
     const t = this.elapsed;
     const jog = e.def.type === 'runner' ? 3 : 1.5;
     for (let i = 0; i < e.sprites.length; i++) {
@@ -1110,16 +1250,18 @@ export class RunScene extends Phaser.Scene {
         s.setVisible(false);
         continue;
       }
-      const rad = st.spacing * Math.sqrt(i);
+      const rad = spacing * Math.sqrt(i);
       const a = i * GOLDEN;
       s.setVisible(true).setPosition(e.x + Math.cos(a) * rad, ey + Math.sin(a) * rad * FLATTEN + Math.sin(t * (e.def.type === 'runner' ? 20 : 11) + i) * jog);
     }
-    e.label.setText((e.label.getData('icon') as string) + fmt(e.count)).setPosition(e.x, ey - st.spacing * Math.sqrt(visible) * FLATTEN - 34);
+    const top = ey - spacing * Math.sqrt(visible) * FLATTEN - 34;
+    e.label.setText((e.label.getData('icon') as string) + fmt(e.count)).setPosition(e.x, top);
+    const onScreen = visible > 0 && ey > -100 && ey < GAME_HEIGHT + 100;
+    const size = spacing * Math.sqrt(visible) * 2 + 80;
     const g = this.enemyGlows.get(e);
-    if (g) {
-      const size = st.spacing * Math.sqrt(visible) * 2 + 80;
-      g.setVisible(visible > 0 && ey > -100 && ey < GAME_HEIGHT + 100).setPosition(e.x, ey).setDisplaySize(size, size * FLATTEN);
-    }
+    if (g) g.setVisible(onScreen).setPosition(e.x, ey).setDisplaySize(size, size * FLATTEN);
+    if (e.ring) e.ring.setVisible(onScreen).setPosition(e.x, ey).setDisplaySize(size * 0.9, size * 0.9 * FLATTEN);
+    if (e.tag) e.tag.setVisible(onScreen && !e.done).setPosition(e.x, top - 26);
   }
 
   private updateCrowd(time: number, dt: number): void {
@@ -1476,7 +1618,7 @@ export class RunScene extends Phaser.Scene {
         this.phase = 'battle';
         this.battle = e;
         this.battleClock = 0;
-        this.startFight(this.power === 'giant' ? e.count : Math.min(this.count, e.count), BATTLE_MS);
+        this.startFight(this.power === 'giant' ? e.count : Math.min(this.strength(), e.count), BATTLE_MS);
         Sfx.whoosh();
         this.zoomTo(1.06, 180);
         return;
@@ -1494,10 +1636,10 @@ export class RunScene extends Phaser.Scene {
     while (this.battleClock >= BATTLE_TICK_MS && this.phase === 'battle') {
       this.battleClock -= BATTLE_TICK_MS;
       const giant = this.power === 'giant';
-      const k = this.fightBite(e.count, giant ? Infinity : this.count);
+      const k = this.fightBite(e.count, giant ? Infinity : this.strength());
       e.count -= k;
-      // Giants stomp: they lose one for every three they take down.
-      const ours = giant ? Math.min(this.count, Math.ceil(k / 3)) : k;
+      // Giants stomp: they lose one for every three they take down. MIGHT makes each runner worth more.
+      const ours = Math.min(this.count, Math.ceil(k / (giant ? 3 : this.might)));
       this.count -= ours;
       const ey = this.screenY(e.def.y);
       const midY = (ey + PLAYER_Y - this.crowdRadius() * FLATTEN) / 2;
@@ -1533,7 +1675,7 @@ export class RunScene extends Phaser.Scene {
         this.cameras.main.shake(160, 0.008);
         Sfx.battleWin();
         this.showCombo(e.def.type === 'brute' ? 'SMASHED!' : Phaser.Utils.Array.GetRandom(['CRUSHED!', 'K.O.!', 'REKT!', 'EZ!']), '#ff5cf0');
-        this.convertFoes(e);
+        this.afterEnemyDown(e, ey);
       }
     }
   }
@@ -1692,19 +1834,7 @@ export class RunScene extends Phaser.Scene {
       const burn = Math.min(e.count, Math.max(1, Math.round(e.def.count * 1.1 * dt)));
       e.count -= burn;
       if (Math.random() < 0.5) this.sparks.explode(2, e.x + Phaser.Math.Between(-20, 20), ey);
-      if (e.count <= 0) {
-        e.done = true;
-        e.label.setVisible(false);
-        this.layoutEnemy(e, ey);
-        if (this.battle === e) {
-          this.battle = null;
-          this.phase = 'run';
-        }
-        this.burst.setParticleTint(0xff7a1a);
-        this.burst.explode(24, e.x, ey);
-        Sfx.battleWin();
-        this.showCombo('TOASTED!', '#ff9a3c');
-      }
+      if (e.count <= 0) this.enemyDown(e, 'TOASTED!', 0xff7a1a);
     }
     const b = this.boss;
     if (b && !b.done && this.phase === 'boss') {
@@ -1714,11 +1844,451 @@ export class RunScene extends Phaser.Scene {
 
   /** ZOMBIE skin: part of a beaten enemy group joins the crowd. */
   private convertFoes(e: Enemy): void {
-    const share = this.skin.ability.convert;
+    const share = (this.skin.ability.convert ?? 0) + this.recruit;
     if (!share) return;
     const joined = Math.max(1, Math.round(e.def.count * share));
     this.changeCount(this.count + joined);
     this.floater(this.cx, PLAYER_Y - this.crowdRadius() * FLATTEN - 150, `+${fmt(joined)} JOINED`, '#7dff3a', 34);
+  }
+
+  // ---------------------------------------------------------------- loadout
+
+  /** Fighting strength: runners × MIGHT. */
+  private strength(): number {
+    return Math.floor(this.count * this.might);
+  }
+
+  private makeCrate(def: WeaponDef): void {
+    const w = WEAPONS[def.type];
+    const halo = this.scroll(glow(this, def.x, 0, w.color, 160, 0.8).setDepth(8), def.y);
+    const sprite = this.scroll(this.add.image(def.x, 0, `weapon_${def.type}`).setDepth(9), def.y);
+    const tag = this.scroll(
+      this.add.text(def.x, 0, w.name, { fontFamily: FONT, fontSize: '16px', color: w.css, stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5).setDepth(9),
+      def.y + 46,
+    );
+    this.tweens.add({ targets: sprite, angle: { from: -8, to: 8 }, duration: 520, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    this.tweens.add({ targets: halo, alpha: 0.35, duration: 380, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    this.crates.push({ def, sprite, halo, tag, done: false });
+  }
+
+  private checkCrates(): void {
+    const band = this.crowdRadius() * FLATTEN + 18;
+    for (const c of this.crates) {
+      if (c.done) continue;
+      const cy = this.screenY(c.def.y);
+      if (cy > PLAYER_Y + band) {
+        c.done = true;
+        continue;
+      }
+      if (Math.abs(cy - PLAYER_Y) < band && Math.abs(c.def.x - this.cx) < this.crowdRadius() + 30) {
+        c.done = true;
+        this.tweens.killTweensOf([c.sprite, c.halo]);
+        this.tweens.add({ targets: [c.sprite, c.halo, c.tag], scale: '*=2.2', alpha: 0, duration: 240 });
+        this.ring(c.def.x, cy, WEAPONS[c.def.type].color, 4, 360);
+        this.equipWeapon(c.def.type);
+      }
+    }
+  }
+
+  /**
+   * Every weapon pickup is +1 level (up to MAX). A different weapon swaps the
+   * gun but keeps the level, so the run only ever gets stronger.
+   */
+  private equipWeapon(type: WeaponType): void {
+    const w = WEAPONS[type];
+    const same = this.weapon === type;
+    if (same && this.weaponLv >= MAX_WEAPON_LV) {
+      this.floater(this.cx, PLAYER_Y - 140, `${w.name} MAX`, w.css, 34);
+      Sfx.coin(1);
+      return;
+    }
+    this.weapon = type;
+    this.weaponLv = Math.min(MAX_WEAPON_LV, this.weaponLv + 1);
+    this.weaponClock = 300;
+    this.showCombo(this.weaponLv === 1 ? `${w.name}!` : `${w.name} LV${this.weaponLv}!`, w.css);
+    this.screenFlash(w.color, 0.3);
+    this.burst.setParticleTint(w.color);
+    this.burst.explode(30, this.cx, PLAYER_Y - 30);
+    Sfx.powerUp();
+    this.refreshLoadoutHud();
+  }
+
+  private refreshLoadoutHud(): void {
+    if (this.weapon) {
+      const w = WEAPONS[this.weapon];
+      this.weaponIcon.setTexture(`weapon_${this.weapon}`).setVisible(true);
+      this.weaponText.setText(w.name).setColor(w.css);
+      this.weaponPips.setText(`LV ${this.weaponLv}  ` + '●'.repeat(this.weaponLv) + '○'.repeat(MAX_WEAPON_LV - this.weaponLv)).setColor(w.css);
+      this.tweens.add({ targets: this.weaponIcon, scale: { from: 1.3, to: 0.7 }, duration: 260, ease: 'Back.Out' });
+    }
+    const lines: string[] = [];
+    if (this.might > 1) lines.push(`MIGHT x${fmtMult(this.might)}`);
+    if (this.recruit > 0) lines.push(`RECRUIT ${Math.round(this.recruit * 100)}%`);
+    if (this.dodge > 0) lines.push(`DODGE ${Math.round(this.dodge * 100)}%`);
+    this.perkText.setText(lines.join('\n'));
+  }
+
+  /** Shared knockout for kills that aren't a crowd fight (flamethrower, weapons). */
+  private enemyDown(e: Enemy, word: string, color: number): void {
+    const ey = this.screenY(e.def.y);
+    e.done = true;
+    e.count = 0;
+    e.label.setVisible(false);
+    this.layoutEnemy(e, ey);
+    if (this.battle === e) {
+      this.battle = null;
+      this.phase = 'run';
+      this.clashGlow.setVisible(false);
+      this.zoomTo(1, 200);
+    }
+    this.burst.setParticleTint(color);
+    this.burst.explode(24, e.x, ey);
+    this.ring(e.x, ey, color, 3.5, 320);
+    Sfx.battleWin();
+    this.showCombo(word, css(color));
+    this.afterEnemyDown(e, ey);
+  }
+
+  /** Whatever happens after any enemy group is beaten: RECRUIT/zombie joins, elite drop. */
+  private afterEnemyDown(e: Enemy, ey: number): void {
+    e.tag?.setVisible(false);
+    e.ring?.setVisible(false);
+    this.convertFoes(e);
+    if (e.elite) this.dropLoot(ELITE_DROP[e.def.type], e.x, ey);
+  }
+
+  /** Elite loot: an orb pops out of the beaten group and flies into the crowd. */
+  private dropLoot(type: DropType, x: number, y: number): void {
+    const d = DROPS[type];
+    const halo = glow(this, x, y, d.color, 150, 0.9).setDepth(25);
+    const orb = this.add.image(x, y, `drop_${type}`).setDepth(26).setScale(0.3);
+    const name = this.add
+      .text(x, y, d.name, { fontFamily: FONT, fontSize: '22px', color: d.css, stroke: '#000000', strokeThickness: 5 })
+      .setOrigin(0.5)
+      .setDepth(26)
+      .setAlpha(0);
+    const upY = Math.max(140, y - 80);
+    this.tweens.add({ targets: [orb, halo], y: upY, duration: 300, ease: 'Back.Out' });
+    this.tweens.add({ targets: orb, scale: 1.3, angle: 360, duration: 300, ease: 'Back.Out' });
+    this.tweens.add({ targets: name, y: upY - 46, alpha: 1, duration: 260, ease: 'Back.Out' });
+    this.sparks.explode(16, x, y);
+    Sfx.coin(2);
+    this.time.delayedCall(560, () => {
+      this.tweens.add({ targets: name, alpha: 0, duration: 200 });
+      this.tweens.addCounter({
+        from: 0,
+        to: 1,
+        duration: 420,
+        ease: 'Quad.In',
+        onUpdate: (tw) => {
+          const v = tw.getValue() ?? 0;
+          const tx = this.cx;
+          const ty = PLAYER_Y - 20;
+          orb.setPosition(Phaser.Math.Linear(x, tx, v), Phaser.Math.Linear(upY, ty, v) - Math.sin(v * Math.PI) * 60).setScale(1.3 - v * 0.6);
+          halo.setPosition(orb.x, orb.y);
+        },
+        onComplete: () => {
+          orb.destroy();
+          halo.destroy();
+          name.destroy();
+          if (this.phase !== 'over') this.applyDrop(type);
+        },
+      });
+    });
+  }
+
+  private applyDrop(type: DropType): void {
+    const d = DROPS[type];
+    if (type === 'blaster') {
+      this.equipWeapon('blaster');
+      return;
+    }
+    let word: string;
+    if (type === 'might') {
+      this.might = Math.min(MIGHT_MAX, this.might + MIGHT_STEP);
+      word = `MIGHT x${fmtMult(this.might)}!`;
+    } else if (type === 'recruit') {
+      this.recruit = Math.min(RECRUIT_MAX, this.recruit + RECRUIT_STEP);
+      word = `RECRUIT ${Math.round(this.recruit * 100)}%!`;
+    } else {
+      this.dodge = Math.min(SWIFT_MAX, this.dodge + SWIFT_STEP);
+      word = `DODGE ${Math.round(this.dodge * 100)}%!`;
+    }
+    this.showCombo(word, d.css);
+    this.screenFlash(d.color, 0.25);
+    this.ring(this.cx, PLAYER_Y, d.color, 5, 420);
+    this.burst.setParticleTint(d.color);
+    this.burst.explode(26, this.cx, PLAYER_Y - 30);
+    Sfx.powerUp();
+    this.refreshLoadoutHud();
+  }
+
+  private crowdFront(): number {
+    return PLAYER_Y - this.crowdRadius() * FLATTEN - 6;
+  }
+
+  /** Living enemy groups ahead of the crowd within `range`, nearest first. */
+  private targetsAhead(range: number): Enemy[] {
+    const front = this.crowdFront();
+    const out: Enemy[] = [];
+    for (const e of this.enemies) {
+      if (e.done || e.count <= 0) continue;
+      const ey = this.screenY(e.def.y);
+      if (ey < 40 || ey > front + 30 || front - ey > range) continue;
+      out.push(e);
+    }
+    return out.sort((a, b) => a.def.y - b.def.y);
+  }
+
+  /** Boss is a target once it's on screen ahead, or while you fight it. */
+  private bossTarget(range: number): boolean {
+    const b = this.boss;
+    if (!b || b.done || b.hp <= 0) return false;
+    if (this.phase === 'boss') return true;
+    const by = this.screenY(b.def.y);
+    return by > 60 && this.crowdFront() - by < range && by < this.crowdFront();
+  }
+
+  private bossPoint(): { x: number; y: number } {
+    return { x: GAME_WIDTH / 2, y: this.screenY(this.boss!.def.y) - 70 };
+  }
+
+  private damageEnemy(e: Enemy, amount: number, word: string): void {
+    if (e.done || e.count <= 0) return;
+    e.acc += amount * this.might;
+    const n = Math.floor(e.acc);
+    if (n < 1) return;
+    e.acc -= n;
+    e.count = Math.max(0, e.count - n);
+    if (e.count <= 0) this.enemyDown(e, word, this.weapon ? WEAPONS[this.weapon].color : 0xffffff);
+  }
+
+  private damageBoss(amount: number): void {
+    const b = this.boss;
+    if (!b || b.done || b.hp <= 0) return;
+    b.acc += amount * this.might;
+    const n = Math.floor(b.acc);
+    if (n < 1) return;
+    b.acc -= n;
+    b.hp = Math.max(0, b.hp - n);
+    const w = Math.max(0, (256 * b.hp) / b.def.hp);
+    b.bar.width = w;
+    b.label.setText(`BOSS  ${fmt(b.hp)}`);
+    // In the fight, updateBoss calls the knockout; before it, weapons can finish it.
+    if (b.hp <= 0 && this.phase !== 'boss') this.bossDown(b, this.screenY(b.def.y));
+  }
+
+  /** Fires the carried weapon and moves its projectiles. */
+  private updateWeapons(deltaMs: number): void {
+    const dt = Math.min(deltaMs, 50) / 1000;
+    const armed = this.weapon !== null && (this.phase === 'run' || this.phase === 'battle' || this.phase === 'boss');
+    if (armed && this.weapon) {
+      const stats = weaponStats(this.weapon, this.weaponLv);
+      if (this.weapon === 'laser') this.updateLaser(dt, stats.dmg, stats.range, stats.extra);
+      else {
+        this.weaponClock -= deltaMs;
+        if (this.weaponClock <= 0) {
+          this.weaponClock = stats.interval;
+          this.fireWeapon(this.weapon, stats.dmg, stats.range, stats.extra);
+        }
+      }
+    }
+    if (!armed || this.weapon !== 'laser') {
+      this.beam.setVisible(false);
+      this.beamCore.setVisible(false);
+      this.beamHit.setVisible(false);
+    }
+    this.updateBolts(dt);
+    this.updateArcs(deltaMs);
+  }
+
+  private fireWeapon(type: WeaponType, dmg: number, range: number, extra: number): void {
+    const targets = this.targetsAhead(range);
+    const boss = this.bossTarget(range);
+    if (!targets.length && !boss) return;
+    const front = this.crowdFront();
+    if (type === 'blaster') {
+      for (let k = 0; k < extra; k++) {
+        const t = targets.length ? targets[k % targets.length] : null;
+        const dx = (k - (extra - 1) / 2) * 18;
+        this.spawnBolt(this.cx + dx, front, t, !t, false, dmg, WEAPONS.blaster.color);
+      }
+      Sfx.shoot();
+    } else if (type === 'rockets') {
+      const t = targets[0] ?? null;
+      this.spawnBolt(this.cx, front, t, !t, true, dmg, WEAPONS.rockets.color);
+      Sfx.whoosh();
+    } else if (type === 'tesla') {
+      // Chain from the crowd through the nearest groups (and the boss).
+      const pts = [this.cx, front];
+      for (const e of targets.slice(0, extra)) {
+        const ey = this.screenY(e.def.y);
+        pts.push(e.x, ey);
+        this.sparks.explode(5, e.x, ey);
+        this.damageEnemy(e, e.def.count * dmg, 'ZAPPED!');
+      }
+      if (boss && pts.length / 2 - 1 < extra) {
+        const p = this.bossPoint();
+        pts.push(p.x, p.y);
+        this.damageBoss(this.boss!.def.hp * dmg * BOSS_DMG);
+      }
+      this.arcs.push({ pts, life: 170 });
+      Sfx.zap();
+    }
+  }
+
+  private spawnBolt(x: number, y: number, target: Enemy | null, boss: boolean, rocket: boolean, dmg: number, color: number): void {
+    const b = this.bolts.find((q) => !q.live);
+    if (!b) return;
+    b.live = true;
+    b.rocket = rocket;
+    b.target = target;
+    b.boss = boss;
+    b.dmg = dmg;
+    b.vx = (Math.random() - 0.5) * (rocket ? 260 : 40);
+    b.vy = rocket ? -380 : -900;
+    b.img
+      .setTexture(rocket ? 'rocket' : 'dot')
+      .setTint(color)
+      .setScale(rocket ? 1.3 : 1.6, rocket ? 1.3 : 3)
+      .setPosition(x, y)
+      .setVisible(true);
+  }
+
+  private updateBolts(dt: number): void {
+    for (const b of this.bolts) {
+      if (!b.live) continue;
+      let tx: number | null = null;
+      let ty = 0;
+      if (b.target && !b.target.done && b.target.count > 0) {
+        tx = b.target.x;
+        ty = this.screenY(b.target.def.y);
+      } else if (b.boss && this.boss && !this.boss.done) {
+        const p = this.bossPoint();
+        tx = p.x;
+        ty = p.y;
+      }
+      if (tx !== null) {
+        const dx = tx - b.img.x;
+        const dy = ty - b.img.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const sp = b.rocket ? 720 : 1000;
+        const steer = 1 - Math.exp(-(b.rocket ? 5 : 18) * dt);
+        b.vx += ((dx / d) * sp - b.vx) * steer;
+        b.vy += ((dy / d) * sp - b.vy) * steer;
+        if (d < (b.rocket ? 22 : 16)) {
+          this.boltHit(b, tx, ty);
+          continue;
+        }
+      }
+      b.img.x += b.vx * dt;
+      b.img.y += b.vy * dt;
+      b.img.rotation = Math.atan2(b.vy, b.vx) + Math.PI / 2;
+      if (b.rocket && Math.random() < 0.5) this.sparks.explode(1, b.img.x, b.img.y + 8);
+      if (b.img.y < -40 || b.img.y > GAME_HEIGHT + 40 || b.img.x < -40 || b.img.x > GAME_WIDTH + 40) {
+        b.live = false;
+        b.img.setVisible(false);
+      }
+    }
+  }
+
+  private boltHit(b: Bolt, x: number, y: number): void {
+    b.live = false;
+    b.img.setVisible(false);
+    if (!b.rocket) {
+      this.sparks.explode(3, x, y);
+      if (b.target) this.damageEnemy(b.target, b.target.def.count * b.dmg, 'BLASTED!');
+      else if (b.boss) this.damageBoss(this.boss!.def.hp * b.dmg * BOSS_DMG);
+      return;
+    }
+    // Rocket: blast hits every group near the impact.
+    const blast = weaponStats('rockets', this.weaponLv).extra;
+    for (const e of this.enemies) {
+      if (e.done || e.count <= 0) continue;
+      const ey = this.screenY(e.def.y);
+      if (Math.hypot(e.x - x, (ey - y) / FLATTEN) < blast + this.enemyRadius(e)) this.damageEnemy(e, e.def.count * b.dmg, 'BOOM!');
+    }
+    if (b.boss || (this.boss && !this.boss.done && this.bossTarget(9999) && Math.hypot(GAME_WIDTH / 2 - x, this.bossPoint().y - y) < blast + 80)) {
+      this.damageBoss(this.boss!.def.hp * b.dmg * BOSS_DMG);
+    }
+    this.burst.setParticleTint(WEAPONS.rockets.color);
+    this.burst.explode(18, x, y);
+    this.ring(x, y, 0xffb15c, blast / 22, 300);
+    this.cameras.main.shake(90, 0.004);
+    Sfx.boom();
+  }
+
+  /** Laser: a continuous beam straight ahead that melts the first thing in it. */
+  private updateLaser(dt: number, dps: number, range: number, width: number): void {
+    const front = this.crowdFront();
+    const ahead = this.targetsAhead(range);
+    // Only switched on when there's something to shoot at.
+    if (!ahead.length && !this.bossTarget(range)) {
+      this.beam.setVisible(false);
+      this.beamCore.setVisible(false);
+      this.beamHit.setVisible(false);
+      return;
+    }
+    let hit: Enemy | null = null;
+    let hitY = Math.max(20, front - range);
+    for (const e of ahead) {
+      if (Math.abs(e.x - this.cx) > this.enemyRadius(e) + width / 2) continue;
+      const ey = this.screenY(e.def.y);
+      if (ey > hitY) {
+        hit = e;
+        hitY = ey;
+      }
+    }
+    let onBoss = false;
+    if (!hit && this.bossTarget(range) && Math.abs(this.cx - GAME_WIDTH / 2) < 110) {
+      onBoss = true;
+      hitY = this.bossPoint().y;
+    }
+    const len = Math.max(0, front - hitY);
+    const flicker = 0.85 + Math.random() * 0.3;
+    this.beam.setVisible(true).setPosition(this.cx, front).setSize(width * flicker, len).setAlpha(0.55 + Math.random() * 0.2);
+    this.beamCore.setVisible(true).setPosition(this.cx, front).setSize(Math.max(3, width * 0.3), len);
+    this.beamHit.setVisible(!!hit || onBoss).setPosition(this.cx, hitY).setDisplaySize(70 + width * 2 * flicker, (70 + width * 2) * 0.7);
+    if (hit) {
+      this.damageEnemy(hit, hit.def.count * dps * dt, 'MELTED!');
+      if (Math.random() < 0.4) this.sparks.explode(1, this.cx + Phaser.Math.Between(-10, 10), hitY);
+      Sfx.laser();
+    } else if (onBoss) {
+      this.damageBoss(this.boss!.def.hp * dps * BOSS_DMG * dt);
+      if (Math.random() < 0.4) this.sparks.explode(1, this.cx, hitY);
+      Sfx.laser();
+    }
+  }
+
+  private updateArcs(deltaMs: number): void {
+    this.zaps.clear();
+    if (!this.arcs.length) return;
+    const color = WEAPONS.tesla.color;
+    for (const a of this.arcs) {
+      a.life -= deltaMs;
+      const alpha = Math.max(0, a.life / 170);
+      for (let i = 0; i + 3 < a.pts.length; i += 2) {
+        const [x0, y0, x1, y1] = [a.pts[i], a.pts[i + 1], a.pts[i + 2], a.pts[i + 3]];
+        // Jagged bolt, re-rolled every frame so it crackles.
+        const seg = 7;
+        const nx = -(y1 - y0);
+        const ny = x1 - x0;
+        const nl = Math.hypot(nx, ny) || 1;
+        let px = x0;
+        let py = y0;
+        for (let s = 1; s <= seg; s++) {
+          const t = s / seg;
+          const off = s === seg ? 0 : (Math.random() - 0.5) * 34;
+          const qx = x0 + (x1 - x0) * t + (nx / nl) * off;
+          const qy = y0 + (y1 - y0) * t + (ny / nl) * off;
+          this.zaps.lineStyle(7, color, 0.35 * alpha).lineBetween(px, py, qx, qy);
+          this.zaps.lineStyle(3, 0xffffff, alpha).lineBetween(px, py, qx, qy);
+          px = qx;
+          py = qy;
+        }
+      }
+    }
+    this.arcs = this.arcs.filter((a) => a.life > 0);
   }
 
   // ---------------------------------------------------------------- shooters
@@ -1786,7 +2356,7 @@ export class RunScene extends Phaser.Scene {
     this.phase = 'boss';
     this.battleClock = 0;
     this.hitAcc = 0;
-    this.startFight(Math.min(this.count, b.hp), BOSS_FIGHT_MS);
+    this.startFight(Math.min(this.strength(), b.hp), BOSS_FIGHT_MS);
     b.slamClock = BOSS_SLAM_MS * 0.6;
     this.tweens.add({ targets: b.aura, alpha: 0.9, duration: 300 });
     Sfx.whoosh();
@@ -1803,10 +2373,11 @@ export class RunScene extends Phaser.Scene {
     b.slamClock += deltaMs;
     while (this.battleClock >= BATTLE_TICK_MS && this.phase === 'boss') {
       this.battleClock -= BATTLE_TICK_MS;
-      const k = this.fightBite(this.count, b.hp);
+      const k = this.fightBite(this.strength(), b.hp);
       b.hp -= k;
-      this.count -= k;
-      this.pendingLoss += k;
+      const ours = Math.min(this.count, Math.ceil(k / this.might));
+      this.count -= ours;
+      this.pendingLoss += ours;
       const hx = GAME_WIDTH / 2 + Phaser.Math.Between(-60, 60);
       const hy = by - Phaser.Math.Between(30, 130);
       this.popBlue.explode(3, hx, by - 20);
