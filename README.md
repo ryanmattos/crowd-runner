@@ -109,6 +109,20 @@ every 1.3 s it slams back and takes 8% of the crowd. Beat it for **BOSS DOWN!**
 and a chest worth 3x–8x the level's base coins (RNG, with the coin perk), then
 the crowd that's left climbs the ladder.
 
+### Power-ups
+
+From level 3, one to three power-up orbs sit on the road between a gate row
+and the next hazard (`PowerDef`, placed with their own RNG so the rest of the
+level layout doesn't change). Run through one to activate it; a HUD in the top
+left shows which one is active and the time left (it blinks in the last second).
+
+| Power-up | From | Effect |
+|---|---|---|
+| SHIELD | 3 | 4.5 s: hazards, shots, meteors and boss slams can't touch the crowd |
+| CLONE x2 | 3 | 6.5 s: good gates give double (stacks with crits) |
+| FLAMETHROWER | 6 | 5 s: a fire cone melts enemy groups ahead in your lane, and burns bosses |
+| GIANT | 9 | 4.5 s: giant runners ignore hazards and lose 1 for every 3 enemies they stomp |
+
 ### Coins and meta-progression
 
 - Win: `baseCoins(level) × ladder step × coin bonus × player level bonus`,

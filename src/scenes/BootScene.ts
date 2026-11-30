@@ -155,6 +155,28 @@ export class BootScene extends Phaser.Scene {
     g.fillStyle(0xffd23f).fillRect(0, 16, 52, 4).fillRect(22, 10, 8, 16).fillStyle(0x3a1f0b).fillRect(24, 18, 4, 5);
     g.generateTexture('chest', 52, 42);
 
+    // Power-up orbs: colored glow + white glyph.
+    const orb = (key: string, color: number, glyph: () => void) => {
+      g.clear();
+      for (let r = 26; r > 18; r -= 2) g.fillStyle(color, 0.12).fillCircle(28, 28, r);
+      g.fillStyle(color).fillCircle(28, 28, 18).lineStyle(3, 0xffffff, 0.9).strokeCircle(28, 28, 18);
+      g.fillStyle(0xffffff);
+      glyph();
+      g.generateTexture(key, 56, 56);
+    };
+    orb('power_shield', 0x2a9fd6, () => {
+      g.fillRoundedRect(20, 17, 16, 12, 3).fillTriangle(20, 27, 36, 27, 28, 39);
+    });
+    orb('power_clone', 0x1fb377, () => {
+      g.fillCircle(22, 22, 4).fillRoundedRect(18, 27, 8, 10, 3).fillCircle(34, 22, 4).fillRoundedRect(30, 27, 8, 10, 3);
+    });
+    orb('power_flame', 0xe0520f, () => {
+      g.fillCircle(28, 32, 7).fillTriangle(21, 31, 35, 31, 28, 15).fillStyle(0xffd23f).fillCircle(28, 33, 3);
+    });
+    orb('power_giant', 0xd9a800, () => {
+      g.fillCircle(28, 18, 5).fillRoundedRect(21, 24, 14, 16, 4);
+    });
+
     // Laser emitter post.
     g.clear().fillStyle(0x3a2a70).fillRoundedRect(0, 0, 18, 34, 5).fillStyle(0xff5cf0).fillCircle(9, 12, 5);
     g.generateTexture('laser_post', 18, 34);

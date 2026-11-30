@@ -18,6 +18,8 @@ import {
   type LavaDef,
   type LevelDef,
   type MeteorDef,
+  type PowerDef,
+  type PowerType,
   type SawDef,
   type SpinnerDef,
 } from '../run/levelGen';
@@ -85,6 +87,14 @@ const FRENZY_SPEED = 1.3;
 const METEOR_LEAD = 560; // track px before impact that a meteor starts falling
 const METEOR_R = 58;
 const BOSS_SLAM_MS = 1300;
+
+/** Power-up look and duration. */
+const POWERS: Record<PowerType, { name: string; color: number; css: string; ms: number }> = {
+  shield: { name: 'SHIELD', color: 0x5ce1ff, css: '#5ce1ff', ms: 4500 },
+  clone: { name: 'CLONE x2', color: 0x2ee59d, css: '#2ee59d', ms: 6500 },
+  flame: { name: 'FLAMETHROWER', color: 0xff7a1a, css: '#ff9a3c', ms: 5000 },
+  giant: { name: 'GIANT', color: 0xffd23f, css: '#ffd23f', ms: 4500 },
+};
 const BULLETS = 14;
 
 const LADDER_SPEED = 240;
@@ -175,6 +185,12 @@ interface Enemy {
   reload: number;
 }
 
+interface Power {
+  def: PowerDef;
+  sprite: Phaser.GameObjects.Image;
+  done: boolean;
+}
+
 interface Bullet {
   img: Phaser.GameObjects.Image;
   vx: number;
@@ -243,6 +259,16 @@ export class RunScene extends Phaser.Scene {
   private bullets: Bullet[] = [];
   private boss: Boss | null = null;
   private chest = 0;
+  private powers: Power[] = [];
+  /** Active power-up and ms left. */
+  private power: PowerType | null = null;
+  private powerLeft = 0;
+  private powerIcon!: Phaser.GameObjects.Image;
+  private powerText!: Phaser.GameObjects.Text;
+  private powerBar!: Phaser.GameObjects.Rectangle;
+  private bubble!: Phaser.GameObjects.Image;
+  private flames!: Phaser.GameObjects.Particles.ParticleEmitter;
+  private blockClock = 0;
   private enemies: Enemy[] = [];
 
   // Battle state.
@@ -323,6 +349,10 @@ export class RunScene extends Phaser.Scene {
     this.bullets = [];
     this.boss = null;
     this.chest = 0;
+    this.powers = [];
+    this.power = null;
+    this.powerLeft = 0;
+    this.blockClock = 0;
     this.enemies = [];
     this.battle = null;
     this.battleClock = 0;
@@ -469,6 +499,12 @@ export class RunScene extends Phaser.Scene {
         case 'blackhole':
           this.blackHoles.push({ def: seg, sprite: this.scroll(this.add.image(seg.x, 0, 'blackhole').setDepth(1), seg.y) });
           break;
+        case 'power': {
+          const sprite = this.scroll(this.add.image(seg.x, 0, `power_${seg.type}`).setDepth(9), seg.y);
+          this.tweens.add({ targets: sprite, scale: 1.15, duration: 380, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+          this.powers.push({ def: seg, sprite, done: false });
+          break;
+        }
         case 'coin':
           this.roadCoins.push({ def: seg, sprite: this.scroll(this.add.image(seg.x, 0, 'coin').setDepth(5), seg.y), done: false });
           break;
@@ -743,6 +779,28 @@ export class RunScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(40)
       .setAlpha(0);
+    // Power-up HUD (top left), shield bubble and flamethrower.
+    this.powerIcon = this.add.image(36, 86, 'power_shield').setScale(0.8).setDepth(41).setVisible(false);
+    this.powerText = this.add
+      .text(62, 78, '', { fontFamily: FONT, fontSize: '20px', color: '#ffffff', stroke: '#000000', strokeThickness: 4 })
+      .setOrigin(0, 0.5)
+      .setDepth(41);
+    this.powerBar = this.add.rectangle(62, 98, 140, 8, 0xffffff).setOrigin(0, 0.5).setDepth(41).setVisible(false);
+    this.bubble = this.add.image(0, 0, 'ring').setTint(0x5ce1ff).setBlendMode(Phaser.BlendModes.ADD).setDepth(7).setVisible(false);
+    this.flames = this.add
+      .particles(0, 0, 'dot', {
+        speedY: { min: -620, max: -420 },
+        speedX: { min: -150, max: 150 },
+        scale: { start: 1.6, end: 0.4 },
+        alpha: { start: 1, end: 0 },
+        lifespan: 520,
+        frequency: 12,
+        quantity: 3,
+        tint: { start: 0xffe066, end: 0xff3a1a } as unknown as number,
+        emitting: false,
+      })
+      .setDepth(9);
+
     // Full-screen color flash for crits and jackpots.
     this.flash = this.add
       .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, GOLD)
@@ -832,17 +890,32 @@ export class RunScene extends Phaser.Scene {
    * people, so a big crowd loses more per hit. The outermost runner steps into
    * the empty slot so the crowd closes the gap smoothly.
    */
-  private killRunner(i: number, how: KillHow): void {
+  /** True while SHIELD or GIANT keeps hazards off the crowd. */
+  private guarded(): boolean {
+    return this.power === 'shield' || this.power === 'giant';
+  }
+
+  /** Removes runner i, unless a power-up blocks it. Returns whether it died. */
+  private killRunner(i: number, how: KillHow): boolean {
     const visible = this.visibleCount();
-    if (i >= visible) return;
+    if (i >= visible) return false;
     const x = this.cx + this.curX[i];
     const y = PLAYER_Y + this.curY[i];
+    if (this.guarded()) {
+      if (this.blockClock <= 0) {
+        this.blockClock = 120;
+        this.sparks.explode(8, x, y);
+        Sfx.tap();
+      }
+      return false;
+    }
     this.ghost(x, y, how);
     const loss = Math.max(1, Math.round(this.count / visible));
     this.count = Math.max(0, this.count - loss);
     const last = visible - 1;
     this.curX[i] = this.curX[last];
     this.curY[i] = this.curY[last];
+    return true;
   }
 
   private ghost(x: number, y: number, how: KillHow): void {
@@ -875,6 +948,8 @@ export class RunScene extends Phaser.Scene {
     }
     const dt = Math.min(deltaMs, 50) / 1000;
     this.elapsed += dt;
+    this.blockClock -= deltaMs;
+    this.updatePower(deltaMs);
     this.flushLoss(dt);
 
     if (this.phase === 'run') this.distance += this.speed * dt;
@@ -895,6 +970,7 @@ export class RunScene extends Phaser.Scene {
         this.checkGates();
         this.checkHazards();
         this.checkBiomeHazards();
+        this.checkPowers();
         this.checkEnemies();
         this.updateShooters(deltaMs);
         this.checkBoss();
@@ -967,11 +1043,12 @@ export class RunScene extends Phaser.Scene {
     this.cx = Phaser.Math.Clamp(this.crowdX, ROAD_LEFT + half, ROAD_RIGHT - half);
     const k = 1 - Math.exp(-14 * dt);
     const visible = this.visibleCount();
+    const giant = this.power === 'giant' ? 1.7 : 1;
     for (let i = 0; i < visible; i++) {
       this.curX[i] += (this.tgtX[i] - this.curX[i]) * k;
       this.curY[i] += (this.tgtY[i] - this.curY[i]) * k;
       const bob = this.phase === 'run' || this.phase === 'ladder' ? Math.sin(time / 90 + i) * 2 : 0;
-      this.runners[i].setPosition(this.cx + this.curX[i], PLAYER_Y + this.curY[i] + bob);
+      this.runners[i].setPosition(this.cx + this.curX[i], PLAYER_Y + this.curY[i] + bob).setScale(giant);
     }
     this.counterText.setPosition(this.cx, PLAYER_Y - rad * FLATTEN - 44);
     const moving = (this.phase === 'run' || this.phase === 'ladder') && visible > 0;
@@ -996,6 +1073,7 @@ export class RunScene extends Phaser.Scene {
       }
       let after = applyGate(this.count, gate);
       let crit = 0;
+      if (after > before && this.power === 'clone') after += after - before;
       if (after > before && Math.random() < critChance(this.critLvl)) {
         crit = critPower(this.critPowLvl);
         after = Math.round(before + (after - before) * crit);
@@ -1113,8 +1191,7 @@ export class RunScene extends Phaser.Scene {
         const dx = this.cx + this.curX[i] - saw.x;
         const dy = PLAYER_Y + this.curY[i] - sy;
         if (dx * dx + dy * dy < r * r) {
-          this.killRunner(i, 'pop');
-          hit = true;
+          if (this.killRunner(i, 'pop')) hit = true;
           if (this.count <= 0) break;
         }
       }
@@ -1129,8 +1206,7 @@ export class RunScene extends Phaser.Scene {
         const x = this.cx + this.curX[i];
         const y = PLAYER_Y + this.curY[i];
         if (x > hole.x + 4 && x < hole.x + hole.w - 4 && y > top + 6 && y < bottom - 6) {
-          this.killRunner(i, hole.kind === 'lava' ? 'burn' : 'fall');
-          hit = true;
+          if (this.killRunner(i, hole.kind === 'lava' ? 'burn' : 'fall')) hit = true;
           if (this.count <= 0) break;
         }
       }
@@ -1217,8 +1293,7 @@ export class RunScene extends Phaser.Scene {
     const sweep = (test: (x: number, y: number) => boolean, how: KillHow) => {
       for (let i = this.visibleCount() - 1; i >= 0; i--) {
         if (test(this.cx + this.curX[i], PLAYER_Y + this.curY[i])) {
-          this.killRunner(i, how);
-          hit = true;
+          if (this.killRunner(i, how)) hit = true;
           if (this.count <= 0) return;
         }
       }
@@ -1320,7 +1395,9 @@ export class RunScene extends Phaser.Scene {
       // Big fights still end in about a second: take bigger bites when both sides are large.
       const k = Math.min(this.count, e.count, Math.max(1, Math.ceil(Math.min(this.count, e.count) / 18)));
       e.count -= k;
-      this.count -= k;
+      // Giants stomp: they lose one for every three they take down.
+      const ours = this.power === 'giant' ? Math.ceil(k / 3) : k;
+      this.count -= ours;
       const ey = this.screenY(e.def.y);
       const midY = (ey + PLAYER_Y - this.crowdRadius() * FLATTEN) / 2;
       const midX = (e.x + this.cx) / 2;
@@ -1333,7 +1410,7 @@ export class RunScene extends Phaser.Scene {
       // Enemy number jitters while it drains.
       e.label.setScale(1.25).setAngle(Phaser.Math.Between(-8, 8));
       this.tweens.add({ targets: e.label, scale: 1, angle: 0, duration: 80 });
-      this.pendingLoss += k;
+      this.pendingLoss += ours;
 
       if (this.count <= 0) {
         this.lose();
@@ -1353,6 +1430,110 @@ export class RunScene extends Phaser.Scene {
         Sfx.battleWin();
         this.showCombo(e.def.type === 'brute' ? 'SMASHED!' : 'CRUSHED!');
       }
+    }
+  }
+
+  // ---------------------------------------------------------------- power-ups
+
+  private checkPowers(): void {
+    const band = this.crowdRadius() * FLATTEN + 16;
+    for (const p of this.powers) {
+      if (p.done) continue;
+      const py = this.screenY(p.def.y);
+      if (py > PLAYER_Y + band) {
+        p.done = true;
+        continue;
+      }
+      if (Math.abs(py - PLAYER_Y) < band && Math.abs(p.def.x - this.cx) < this.crowdRadius() + 26) {
+        p.done = true;
+        this.tweens.killTweensOf(p.sprite);
+        this.tweens.add({ targets: p.sprite, scale: 2.4, alpha: 0, duration: 240 });
+        this.activatePower(p.def.type);
+      }
+    }
+  }
+
+  private activatePower(type: PowerType): void {
+    const info = POWERS[type];
+    this.setPower(null);
+    this.power = type;
+    this.powerLeft = info.ms;
+    this.powerIcon.setTexture(`power_${type}`).setVisible(true);
+    this.powerText.setText(info.name).setColor(info.css);
+    this.powerBar.setFillStyle(info.color).setVisible(true);
+    this.showCombo(info.name + '!', info.css);
+    this.screenFlash(info.color, 0.3);
+    this.burst.setParticleTint(info.color);
+    this.burst.explode(30, this.cx, PLAYER_Y - 30);
+    Sfx.powerUp();
+    if (type === 'giant') this.cameras.main.shake(260, 0.012);
+  }
+
+  /** Clears the active power-up's visuals (null) before switching. */
+  private setPower(type: PowerType | null): void {
+    this.power = type;
+    if (!type) {
+      this.powerLeft = 0;
+      this.powerIcon.setVisible(false);
+      this.powerText.setText('');
+      this.powerBar.setVisible(false);
+      this.bubble.setVisible(false);
+      this.flames.emitting = false;
+    }
+  }
+
+  private updatePower(deltaMs: number): void {
+    if (!this.power) return;
+    if (this.phase === 'over' || this.phase === 'ladder') return this.setPower(null);
+    this.powerLeft -= deltaMs;
+    if (this.powerLeft <= 0) return this.setPower(null);
+    const frac = this.powerLeft / POWERS[this.power].ms;
+    this.powerBar.width = 140 * frac;
+    // Blink in the last second.
+    const blink = this.powerLeft < 1000 && Math.floor(this.powerLeft / 120) % 2 === 0;
+    this.powerIcon.setAlpha(blink ? 0.3 : 1);
+    const rad = this.crowdRadius();
+
+    if (this.power === 'shield') {
+      const sc = (rad + 26) / 28;
+      this.bubble
+        .setVisible(!blink)
+        .setPosition(this.cx, PLAYER_Y)
+        .setScale(sc, sc * FLATTEN + 0.1)
+        .setAlpha(0.6 + Math.sin(this.elapsed * 10) * 0.2);
+    }
+    if (this.power === 'flame') this.updateFlame(deltaMs / 1000, rad);
+  }
+
+  /** Flamethrower: a fire cone from the crowd's front melts enemies and bosses ahead. */
+  private updateFlame(dt: number, rad: number): void {
+    const front = PLAYER_Y - rad * FLATTEN - 10;
+    this.flames.emitting = this.phase === 'run' || this.phase === 'battle' || this.phase === 'boss';
+    this.flames.setPosition(this.cx, front);
+    for (const e of this.enemies) {
+      if (e.done || e.count <= 0) continue;
+      const ey = this.screenY(e.def.y);
+      if (ey < front - 360 || ey > PLAYER_Y + 20 || Math.abs(e.x - this.cx) > rad + 70) continue;
+      const burn = Math.min(e.count, Math.max(1, Math.round(e.def.count * 1.1 * dt)));
+      e.count -= burn;
+      if (Math.random() < 0.5) this.sparks.explode(2, e.x + Phaser.Math.Between(-20, 20), ey);
+      if (e.count <= 0) {
+        e.done = true;
+        e.label.setVisible(false);
+        this.layoutEnemy(e, ey);
+        if (this.battle === e) {
+          this.battle = null;
+          this.phase = 'run';
+        }
+        this.burst.setParticleTint(0xff7a1a);
+        this.burst.explode(24, e.x, ey);
+        Sfx.battleWin();
+        this.showCombo('TOASTED!', '#ff9a3c');
+      }
+    }
+    const b = this.boss;
+    if (b && !b.done && this.phase === 'boss') {
+      b.hp = Math.max(0, b.hp - Math.max(1, Math.round(b.def.hp * 0.3 * dt)));
     }
   }
 
@@ -1459,10 +1640,10 @@ export class RunScene extends Phaser.Scene {
       this.tweens.add({ targets: b.sprite, scaleY: 1.2, scaleX: 1.7, duration: 90, yoyo: true });
       b.shock.setAlpha(1).setScale(1, FLATTEN);
       this.tweens.add({ targets: b.shock, scaleX: 6, scaleY: 6 * FLATTEN, alpha: 0, duration: 420, ease: 'Quad.Out' });
-      const lost = Math.max(1, Math.round(this.count * 0.08));
+      const lost = this.guarded() ? 0 : Math.max(1, Math.round(this.count * 0.08));
       this.count -= lost;
       this.pendingLoss += lost;
-      for (let i = 0; i < 6; i++) this.ghost(this.cx + Phaser.Math.Between(-50, 50), PLAYER_Y + Phaser.Math.Between(-20, 20), 'pop');
+      if (lost) for (let i = 0; i < 6; i++) this.ghost(this.cx + Phaser.Math.Between(-50, 50), PLAYER_Y + Phaser.Math.Between(-20, 20), 'pop');
       this.layoutCrowd();
       this.cameras.main.shake(220, 0.014);
       this.hurtFlash(0.7);

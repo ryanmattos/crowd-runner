@@ -115,6 +115,22 @@ export interface BlackHoleDef {
   pull: number;
 }
 
+/**
+ * Power-up on the road, active for a few seconds after pickup:
+ * shield: hazards, shots and slams can't touch the crowd.
+ * clone: good gates give double.
+ * flame: a flamethrower that melts enemies (and bosses) in front of you.
+ * giant: big runners that shrug off hazards and win fights cheaply.
+ */
+export type PowerType = 'shield' | 'clone' | 'flame' | 'giant';
+
+export interface PowerDef {
+  kind: 'power';
+  type: PowerType;
+  y: number;
+  x: number;
+}
+
 /** Gold rush coin on the road. */
 export interface CoinDef {
   kind: 'coin';
@@ -123,7 +139,7 @@ export interface CoinDef {
 }
 
 export type Hazard = SawDef | HoleDef | EnemyDef | LaserDef | LavaDef | IceDef | SpinnerDef | BlackHoleDef;
-export type Segment = GateRowDef | Hazard | CoinDef;
+export type Segment = GateRowDef | Hazard | CoinDef | PowerDef;
 
 /** Giant boss at the end of HARD levels. Beat it to get a chest. */
 export interface BossDef {
@@ -375,6 +391,25 @@ function generateBase(level: number, road: TrackBounds): LevelDef {
     y += SEGMENT_SPACING;
   }
 
+  // Power-ups from level 3: one or two per level, halfway between a gate row
+  // and the hazard after it, on a random lane. Placed after the main loop so
+  // adding them doesn't reshuffle the rest of the level.
+  const powerRng = createRng(level * 7919 + 3);
+  if (level >= 3) {
+    const rows = segments.filter((q): q is GateRowDef => q.kind === 'gates').slice(0, -1);
+    const n = Math.min(rows.length, 1 + (level >= 8 ? 1 : 0) + (powerRng() < 0.3 ? 1 : 0));
+    const picked = new Set<number>();
+    while (picked.size < n) picked.add(Math.floor(powerRng() * rows.length));
+    for (const r of picked) {
+      segments.push({
+        kind: 'power',
+        type: pickPower(level, powerRng()),
+        y: rows[r].y + SEGMENT_SPACING / 2,
+        x: Math.round(road.left + 60 + powerRng() * (roadW - 120)),
+      });
+    }
+  }
+
   // HARD levels end with a boss in the slot before the finish line.
   let boss: BossDef | null = null;
   if (hard) {
@@ -417,6 +452,14 @@ function generateBase(level: number, road: TrackBounds): LevelDef {
     meteors,
     boss,
   };
+}
+
+/** Shield and clone from level 3, flamethrower from 6, giant from 9. */
+function pickPower(level: number, roll: number): PowerType {
+  const pool: PowerType[] = ['shield', 'clone'];
+  if (level >= 6) pool.push('flame');
+  if (level >= 9) pool.push('giant');
+  return pool[Math.floor(roll * pool.length)];
 }
 
 /** Enemy types unlock as levels go up: brutes at 4, runners at 7, shooters at 10. */
