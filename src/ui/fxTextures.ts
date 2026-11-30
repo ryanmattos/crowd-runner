@@ -123,6 +123,54 @@ export function makeFxTextures(scene: Phaser.Scene): void {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 128, 128);
   });
+
+  // Teardrop for dripping titles (lava, slime, melt water). Tip at the top.
+  canvas('drip', 24, 36, (ctx) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(12, 0);
+    ctx.bezierCurveTo(14, 10, 22, 16, 22, 25);
+    ctx.arc(12, 25, 10, 0, Math.PI, false);
+    ctx.bezierCurveTo(2, 16, 10, 10, 12, 0);
+    ctx.fill();
+    // Highlight so the drop reads as liquid.
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath();
+    ctx.ellipse(8, 24, 2.5, 4, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  });
+
+  // Icicle hanging from the bottom of icy titles. Base at the top.
+  canvas('icicle', 16, 40, (ctx) => {
+    const g = ctx.createLinearGradient(0, 0, 0, 40);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(1, 'rgba(255,255,255,0.55)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(16, 0);
+    ctx.lineTo(9, 40);
+    ctx.lineTo(7, 40);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  // Hollow bubble for the toxic title.
+  canvas('bubble', 32, 32, (ctx) => {
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(16, 16, 13, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(11, 11, 3, 0, Math.PI * 2);
+    ctx.fill();
+  });
 }
 
 export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {

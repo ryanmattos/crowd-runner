@@ -62,6 +62,7 @@ import { fmt, fmtMult } from '../util/format';
 import { SaveManager } from '../save/SaveManager';
 import { Sfx } from '../audio/Sfx';
 import { addBloom, glow, gradText, setGradient } from '../ui/Fx';
+import { biomeTitle } from '../ui/BiomeTitle';
 import { css, shade } from '../ui/fxTextures';
 
 /**
@@ -310,6 +311,12 @@ export class RunScene extends Phaser.Scene {
   private curY = new Float32Array(MAX_VISIBLE);
   private tgtX = new Float32Array(MAX_VISIBLE);
   private tgtY = new Float32Array(MAX_VISIBLE);
+  /**
+   * Last hazard that took the runners in each slot. A hazard takes a slot once:
+   * the runner who steps in to refill it is safe from that same hazard, so a
+   * slot sitting over a hole can't be drained frame after frame.
+   */
+  private slotHitBy: (object | null)[] = new Array(MAX_VISIBLE).fill(null);
   private counterText!: Phaser.GameObjects.Text;
 
   private scrollers: Scroller[] = [];
@@ -447,6 +454,7 @@ export class RunScene extends Phaser.Scene {
     this.gateRows = [];
     this.saws = [];
     this.holes = [];
+    this.slotHitBy.fill(null);
     this.lasers = [];
     this.ices = [];
     this.spinners = [];
@@ -576,7 +584,8 @@ export class RunScene extends Phaser.Scene {
   private introBanner(): void {
     const biome = this.view.biome;
     const ev = EVENTS[this.level.event];
-    const lines: Phaser.GameObjects.Text[] = [];
+    // The biome name is dressed in its biome (dripping lava, icicles, slime...).
+    const lines: (Phaser.GameObjects.Text | Phaser.GameObjects.Container)[] = [biomeTitle(this, GAME_WIDTH / 2, 330, biome, 46).setDepth(30).setScale(0.3).setAlpha(0)];
     const mk = (y: number, text: string, size: number, color: string) => {
       const t = this.add
         .text(GAME_WIDTH / 2, y, text, { fontFamily: FONT, fontSize: `${size}px`, color, stroke: '#000000', strokeThickness: 7 })
@@ -586,14 +595,13 @@ export class RunScene extends Phaser.Scene {
         .setAlpha(0);
       lines.push(t);
     };
-    mk(330, biome.name, 46, biome.title);
     if (ev.id !== 'none') {
-      mk(392, ev.name, 40, ev.color);
-      mk(436, ev.blurb, 24, '#ffffff');
+      mk(418, ev.name, 40, ev.color);
+      mk(462, ev.blurb, 24, '#ffffff');
     }
     lines.forEach((t, i) => {
       this.tweens.add({ targets: t, scale: 1, alpha: 1, duration: 260, delay: 120 + i * 140, ease: 'Back.Out' });
-      this.tweens.add({ targets: t, alpha: 0, y: t.y - 30, delay: 1900 + i * 80, duration: 300, onComplete: () => t.destroy() });
+      this.tweens.add({ targets: t, alpha: 0, y: t.y - 30, delay: 2300 + i * 80, duration: 300, onComplete: () => t.destroy() });
     });
     if (ev.id !== 'none') this.time.delayedCall(260, () => Sfx.whoosh());
   }
@@ -1038,6 +1046,7 @@ export class RunScene extends Phaser.Scene {
         // Newcomers pop in from the middle of the crowd.
         this.curX[i] = 0;
         this.curY[i] = 0;
+        this.slotHitBy[i] = null;
         r.setVisible(true);
       }
       const rad = SPACING * Math.sqrt(i);
@@ -1098,7 +1107,7 @@ export class RunScene extends Phaser.Scene {
   }
 
   /** Removes runner i, unless a power-up blocks it. Returns whether it died. */
-  private killRunner(i: number, how: KillHow): boolean {
+  private killRunner(i: number, how: KillHow, by: object | null = null): boolean {
     const visible = this.visibleCount();
     if (i >= visible) return false;
     const x = this.cx + this.curX[i];
@@ -1122,9 +1131,21 @@ export class RunScene extends Phaser.Scene {
     this.ghost(x, y, how);
     const loss = Math.max(1, Math.round(this.count / visible));
     this.count = Math.max(0, this.count - loss);
-    const last = visible - 1;
-    this.curX[i] = this.curX[last];
-    this.curY[i] = this.curY[last];
+    if (this.visibleCount() < visible) {
+      // The crowd shrinks: the outermost runner steps into the empty slot.
+      const last = visible - 1;
+      this.curX[i] = this.curX[last];
+      this.curY[i] = this.curY[last];
+      this.slotHitBy[last] = null;
+    } else {
+      // Big crowd: someone from the back fills the slot, so the formation
+      // keeps its size. (This used to copy the last slot's position, and that
+      // slot sits on one side of the sunflower, so a hazard on that side kept
+      // killing the same slots every frame: 1M -> 80 on one side only.)
+      this.curX[i] = this.tgtX[i] * 0.5;
+      this.curY[i] = this.crowdRadius() * FLATTEN;
+    }
+    this.slotHitBy[i] = by;
     return true;
   }
 
@@ -1431,7 +1452,8 @@ export class RunScene extends Phaser.Scene {
         const dx = this.cx + this.curX[i] - saw.x;
         const dy = PLAYER_Y + this.curY[i] - sy;
         if (dx * dx + dy * dy < r * r) {
-          if (this.killRunner(i, 'pop')) hit = true;
+          if (this.slotHitBy[i] === saw) continue;
+          if (this.killRunner(i, 'pop', saw)) hit = true;
           if (this.count <= 0) break;
         }
       }
@@ -1448,7 +1470,8 @@ export class RunScene extends Phaser.Scene {
         if (x > hole.x + 4 && x < hole.x + hole.w - 4 && y > top + 6 && y < bottom - 6) {
           // GHOST skin: part of the crowd floats over.
           if (((i * 0.618) % 1) < (this.skin.ability.holeSafe ?? 0)) continue;
-          if (this.killRunner(i, hole.kind === 'lava' ? 'burn' : 'fall')) hit = true;
+          if (this.slotHitBy[i] === hole) continue;
+          if (this.killRunner(i, hole.kind === 'lava' ? 'burn' : 'fall', hole)) hit = true;
           if (this.count <= 0) break;
         }
       }
@@ -1532,10 +1555,11 @@ export class RunScene extends Phaser.Scene {
     const countBefore = this.count;
     const band = this.crowdRadius() * FLATTEN + 16;
     let hit = false;
-    const sweep = (test: (x: number, y: number) => boolean, how: KillHow) => {
+    const sweep = (src: object, test: (x: number, y: number) => boolean, how: KillHow) => {
       for (let i = this.visibleCount() - 1; i >= 0; i--) {
+        if (this.slotHitBy[i] === src) continue;
         if (test(this.cx + this.curX[i], PLAYER_Y + this.curY[i])) {
-          if (this.killRunner(i, how)) hit = true;
+          if (this.killRunner(i, how, src)) hit = true;
           if (this.count <= 0) return;
         }
       }
@@ -1546,7 +1570,7 @@ export class RunScene extends Phaser.Scene {
       if (Math.abs(ly - PLAYER_Y) > band) continue;
       const gl = l.gapX - l.def.gapW / 2 + 6;
       const gr = l.gapX + l.def.gapW / 2 - 6;
-      sweep((x, y) => Math.abs(y - ly) < 7 && (x < gl || x > gr), 'zap');
+      sweep(l, (x, y) => Math.abs(y - ly) < 7 && (x < gl || x > gr), 'zap');
     }
     for (const sp of this.spinners) {
       const sy = this.screenY(sp.def.y);
@@ -1554,7 +1578,7 @@ export class RunScene extends Phaser.Scene {
       const a = sp.sprite.rotation;
       const ux = Math.cos(a);
       const uy = Math.sin(a);
-      sweep((x, y) => {
+      sweep(sp, (x, y) => {
         const dx = x - sp.def.x;
         const dy = y - sy;
         const along = dx * ux + dy * uy;
@@ -1566,7 +1590,7 @@ export class RunScene extends Phaser.Scene {
       const by = this.screenY(b.def.y);
       if (Math.abs(by - PLAYER_Y) > b.def.core + band) continue;
       const r2 = b.def.core * b.def.core;
-      sweep((x, y) => (x - b.def.x) ** 2 + ((y - by) / FLATTEN) ** 2 < r2, 'fall');
+      sweep(b, (x, y) => (x - b.def.x) ** 2 + ((y - by) / FLATTEN) ** 2 < r2, 'fall');
     }
     for (const m of this.meteors) {
       if (m.done || this.distance < m.def.y) continue;
@@ -1579,7 +1603,7 @@ export class RunScene extends Phaser.Scene {
       this.sparks.explode(20, m.def.x, my);
       this.cameras.main.shake(180, 0.012);
       Sfx.clash();
-      sweep((x, y) => (x - m.def.x) ** 2 + ((y - my) / FLATTEN) ** 2 < METEOR_R * METEOR_R, 'burn');
+      sweep(m, (x, y) => (x - m.def.x) ** 2 + ((y - my) / FLATTEN) ** 2 < METEOR_R * METEOR_R, 'burn');
     }
     for (const c of this.roadCoins) {
       if (c.done) continue;
