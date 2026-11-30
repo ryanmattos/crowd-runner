@@ -21,9 +21,9 @@ export class ResultScene extends Phaser.Scene {
   }
 
   create(): void {
-    const { count, won } = this.result;
+    const { count, won, multiplier, coins } = this.result;
     const cx = GAME_WIDTH / 2;
-    const reward = won ? count : 0;
+    const reward = won ? coins : 0;
 
     this.add
       .text(cx, 220, won ? 'YOU WIN!' : 'CROWD LOST', {
@@ -35,8 +35,15 @@ export class ResultScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
+    if (won) {
+      this.add
+        .text(cx, 290, `${count} arrived · x${multiplier}`, { fontFamily: 'Arial Black, Arial, sans-serif', fontSize: '28px', color: COLORS.text })
+        .setOrigin(0.5)
+        .setAlpha(0.8);
+    }
+
     const coinsText = this.add
-      .text(cx, 340, `+${reward} coins`, { fontFamily: 'Arial Black, Arial, sans-serif', fontSize: '40px', color: COLORS.text })
+      .text(cx, 350, `+${reward} coins`, { fontFamily: 'Arial Black, Arial, sans-serif', fontSize: '40px', color: COLORS.text })
       .setOrigin(0.5);
 
     if (won) Platform.sendScore(count);
