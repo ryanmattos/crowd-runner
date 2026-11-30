@@ -4,6 +4,7 @@ import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
 import { playerLevelOf, SKINS, UPGRADES, skinById, upgradeCost } from '../meta/economy';
 import { fmt } from '../util/format';
+import { biomeOf } from '../run/biomes';
 import { makeButton } from '../ui/Button';
 import { makeCoinCounter } from '../ui/CoinCounter';
 
@@ -36,6 +37,10 @@ export class MenuScene extends Phaser.Scene {
         color: COLORS.accent,
       })
       .setOrigin(0.5);
+    const biome = biomeOf(level);
+    this.add
+      .text(cx, 474, biome.name, { fontFamily: 'Arial Black, Arial, sans-serif', fontSize: '22px', color: biome.title })
+      .setOrigin(0.5);
 
     makeCoinCounter(this, GAME_WIDTH - 16, 50, coins);
 
@@ -48,11 +53,12 @@ export class MenuScene extends Phaser.Scene {
     this.add.text(92, 72, 'PLAYER LV', { fontFamily: 'Arial, sans-serif', fontSize: '14px', color: '#c9b8ff' }).setOrigin(0, 0.5);
 
     // A little crowd in the equipped skin, so a new skin shows up right away.
-    const tint = skinById(SaveManager.state.skin).color;
+    const skin = skinById(SaveManager.state.skin);
+    const tint = skin.color;
     for (let i = 0; i < 9; i++) {
       const r = 14 * Math.sqrt(i);
       const a = i * 2.39996;
-      const runner = this.add.image(cx + Math.cos(a) * r * 1.4, 560 + Math.sin(a) * r * 0.7, 'runner').setTint(tint).setScale(1.3);
+      const runner = this.add.image(cx + Math.cos(a) * r * 1.4, 560 + Math.sin(a) * r * 0.7, skin.shape).setTint(tint).setScale(1.3);
       this.tweens.add({ targets: runner, y: runner.y - 6, duration: 260, yoyo: true, repeat: -1, delay: i * 40 });
     }
 
@@ -80,6 +86,6 @@ export class MenuScene extends Phaser.Scene {
       const cost = upgradeCost(u.id, s.upgrades[u.id]);
       return cost !== null && cost <= s.coins;
     });
-    return upgrade || SKINS.some((k) => !k.ads && !s.skins.includes(k.id) && k.price <= s.coins);
+    return upgrade || SKINS.some((k) => !k.ads && !k.chestOnly && !s.skins.includes(k.id) && k.price <= s.coins);
   }
 }

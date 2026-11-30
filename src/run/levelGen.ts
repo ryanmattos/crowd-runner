@@ -1,4 +1,5 @@
 import { createRng } from '../util/rng';
+import { biomeOf, eventOf, type BiomeId, type EventId } from './biomes';
 
 /**
  * Seeded level generator. Pure data, no Phaser: the same level number always
@@ -48,15 +49,109 @@ export interface HoleDef {
 }
 
 /** Red crowd that cancels out one for one with the player's crowd. */
+/**
+ * soldier: the classic red crowd, swarms toward you when close.
+ * brute: big and slow, never moves, so a quick player can steer around it.
+ * runner: small and fast, charges from far away; you can't dodge it.
+ * shooter: stands on the shoulder and fires at your crowd until you crush it or pass.
+ */
+export type EnemyType = 'soldier' | 'brute' | 'runner' | 'shooter';
+
 export interface EnemyDef {
   kind: 'enemy';
+  type: EnemyType;
   y: number;
   x: number;
   count: number;
 }
 
-export type Hazard = SawDef | HoleDef | EnemyDef;
-export type Segment = GateRowDef | Hazard;
+/** Laser fence across the road with one sliding gap: aim for the gap. */
+export interface LaserDef {
+  kind: 'laser';
+  y: number;
+  /** Centre of the gap's swing, half the swing, radians/s, phase. */
+  x: number;
+  amp: number;
+  speed: number;
+  phase: number;
+  gapW: number;
+}
+
+/** Lava pool: like a hole, but it burns. */
+export interface LavaDef {
+  kind: 'lava';
+  y: number;
+  x: number;
+  w: number;
+  h: number;
+}
+
+/** Full-width ice patch: steering goes sluggish and the crowd slides sideways. */
+export interface IceDef {
+  kind: 'ice';
+  y: number;
+  h: number;
+  /** Slide direction (-1 left, 1 right) and speed in px/s. */
+  push: number;
+}
+
+/** Rotating bar (windmill) in the middle of the road. */
+export interface SpinnerDef {
+  kind: 'spinner';
+  y: number;
+  x: number;
+  len: number;
+  /** Radians per second; sign is the direction. */
+  speed: number;
+  phase: number;
+}
+
+/** Black hole: pulls the crowd toward it, eats runners in its core. */
+export interface BlackHoleDef {
+  kind: 'blackhole';
+  y: number;
+  x: number;
+  core: number;
+  pull: number;
+}
+
+/**
+ * Power-up on the road, active for a few seconds after pickup:
+ * shield: hazards, shots and slams can't touch the crowd.
+ * clone: good gates give double.
+ * flame: a flamethrower that melts enemies (and bosses) in front of you.
+ * giant: big runners that shrug off hazards and win fights cheaply.
+ */
+export type PowerType = 'shield' | 'clone' | 'flame' | 'giant';
+
+export interface PowerDef {
+  kind: 'power';
+  type: PowerType;
+  y: number;
+  x: number;
+}
+
+/** Gold rush coin on the road. */
+export interface CoinDef {
+  kind: 'coin';
+  y: number;
+  x: number;
+}
+
+export type Hazard = SawDef | HoleDef | EnemyDef | LaserDef | LavaDef | IceDef | SpinnerDef | BlackHoleDef;
+export type Segment = GateRowDef | Hazard | CoinDef | PowerDef;
+
+/** Giant boss at the end of HARD levels. Beat it to get a chest. */
+export interface BossDef {
+  y: number;
+  hp: number;
+}
+
+/** Meteor that lands at track (x, y) during a METEOR SHOWER. */
+export interface MeteorDef {
+  y: number;
+  x: number;
+}
 
 export interface LadderStep {
   mult: number;
@@ -76,7 +171,23 @@ export interface LevelDef {
   difficulty: number;
   /** Every 5th level is a spike; the level after it is a breather. */
   hard: boolean;
+  biome: BiomeId;
+  event: EventId;
+  meteors: MeteorDef[];
+  boss: BossDef | null;
 }
+
+/** Share of the crowd a hazard is planned to take (par multiplier). */
+export const HAZARD_KEEP: Record<Hazard['kind'], number> = {
+  saw: 0.92,
+  hole: 0.95,
+  enemy: 1,
+  laser: 0.9,
+  lava: 0.95,
+  ice: 0.97,
+  spinner: 0.92,
+  blackhole: 0.93,
+};
 
 export interface TrackBounds {
   left: number;
@@ -160,7 +271,8 @@ export function generateLevel(level: number, road: TrackBounds, scale = 1): Leve
     return { ...s, left: g(s.left), right: g(s.right) };
   });
   const par = big(def.par);
-  return { ...def, segments, par, ladder: buildLadder(par) };
+  const boss = def.boss && { ...def.boss, hp: big(def.boss.hp) };
+  return { ...def, segments, par, boss, ladder: buildLadder(par) };
 }
 
 function generateBase(level: number, road: TrackBounds): LevelDef {
@@ -169,6 +281,9 @@ function generateBase(level: number, road: TrackBounds): LevelDef {
   const mid = (road.left + road.right) / 2;
   const between = (min: number, max: number) => min + rng() * (max - min);
   const { diff, hard } = difficultyOf(level);
+  const biome = biomeOf(level);
+  const event = eventOf(level, hard, rng());
+  const frenzy = event === 'frenzy';
 
   const gateRows = 6 + Math.min(4, Math.floor(level / 4));
   // The gates pull par toward a smooth curve that ends at targetCrowd, plus
@@ -210,7 +325,7 @@ function generateBase(level: number, road: TrackBounds): LevelDef {
 
   for (let i = 0; i < gateRows; i++) {
     const best = goodGate(par, want(i));
-    const bothGood = rng() < 0.3 - diff * 0.2 - (hard ? 0.1 : 0);
+    const bothGood = frenzy || rng() < 0.3 - diff * 0.2 - (hard ? 0.1 : 0);
     const mystery = !bothGood && rng() < mysteryChance(level);
     const other: GateDef = bothGood ? weakerGate(par, best) : mystery ? { op: '?', value: 0 } : badGate(par);
     const goodLeft = rng() < 0.5;
@@ -225,13 +340,30 @@ function generateBase(level: number, road: TrackBounds): LevelDef {
     const roll = rng();
     const enemyChance = (0.2 + diff * 0.2) * (lastEnemy && diff < 0.5 ? 0 : 1);
     lastEnemy = false;
+    const biomeRoll = rng();
     if (i >= 1 && enemiesLeft > 0 && roll < enemyChance) {
       enemiesLeft--;
       // Sized from what a good player has by now, so it always bites.
       const size = Math.max(3, Math.round(par * (0.15 + diff * 0.2 + rng() * 0.08)));
-      segments.push({ kind: 'enemy', y, x: mid + (rng() * 2 - 1) * roadW * 0.125, count: size });
-      par -= size;
+      const type = pickEnemy(level, rng());
+      if (type === 'brute') {
+        // Standing anywhere on the road; dodgeable, so it's planned as 70%.
+        segments.push({ kind: 'enemy', type, y, x: road.left + 80 + rng() * (roadW - 160), count: size });
+        par -= Math.round(size * 0.7);
+      } else if (type === 'shooter') {
+        const n = Math.max(3, Math.round(size * 0.4));
+        segments.push({ kind: 'enemy', type, y, x: rng() < 0.5 ? road.left + 40 : road.right - 40, count: n });
+        par = Math.round(par * 0.93);
+      } else {
+        const n = type === 'runner' ? Math.max(3, Math.round(size * 0.8)) : size;
+        segments.push({ kind: 'enemy', type, y, x: mid + (rng() * 2 - 1) * roadW * 0.125, count: n });
+        par -= n;
+      }
       lastEnemy = true;
+    } else if (level >= 2 && biomeRoll < 0.45) {
+      const h = biomeHazard(biome.hazard, y, rng, diff, road);
+      segments.push(h);
+      par = Math.round(par * HAZARD_KEEP[h.kind]);
     } else if (roll < enemyChance + (1 - enemyChance) / 2) {
       const radius = 30 + Math.round(diff * 8);
       segments.push({
@@ -259,8 +391,107 @@ function generateBase(level: number, road: TrackBounds): LevelDef {
     y += SEGMENT_SPACING;
   }
 
+  // Power-ups from level 3: one or two per level, halfway between a gate row
+  // and the hazard after it, on a random lane. Placed after the main loop so
+  // adding them doesn't reshuffle the rest of the level.
+  const powerRng = createRng(level * 7919 + 3);
+  if (level >= 3) {
+    const rows = segments.filter((q): q is GateRowDef => q.kind === 'gates').slice(0, -1);
+    const n = Math.min(rows.length, 1 + (level >= 8 ? 1 : 0) + (powerRng() < 0.3 ? 1 : 0));
+    const picked = new Set<number>();
+    while (picked.size < n) picked.add(Math.floor(powerRng() * rows.length));
+    for (const r of picked) {
+      segments.push({
+        kind: 'power',
+        type: pickPower(level, powerRng()),
+        y: rows[r].y + SEGMENT_SPACING / 2,
+        x: Math.round(road.left + 60 + powerRng() * (roadW - 120)),
+      });
+    }
+  }
+
+  // HARD levels end with a boss in the slot before the finish line.
+  let boss: BossDef | null = null;
+  if (hard) {
+    const hp = Math.max(5, Math.round(par * (0.4 + diff * 0.08)));
+    boss = { y, hp };
+    // Its HP, plus what its slams take.
+    par = Math.max(1, Math.round((par - hp) * 0.88));
+    y += SEGMENT_SPACING;
+  }
   const finishY = y;
-  return { level, segments, finishY, ladder: buildLadder(par), par, difficulty: diff, hard };
+
+  // Gold rush: a line of coins between every pair of segments, in a lane
+  // that drifts across the road, so chasing them is its own little route.
+  if (event === 'goldRush') {
+    let lane = mid;
+    for (let cy = FIRST_SEGMENT_Y - 300; cy < finishY - 100; cy += SEGMENT_SPACING) {
+      lane = Math.max(road.left + 50, Math.min(road.right - 50, lane + (rng() * 2 - 1) * 160));
+      for (let k = 0; k < 4; k++) segments.push({ kind: 'coin', y: cy + 50 + k * 45, x: lane });
+    }
+  }
+
+  const meteors: MeteorDef[] = [];
+  if (event === 'meteors') {
+    for (let my = FIRST_SEGMENT_Y + 200; my < finishY - 200; my += 260 + rng() * 160) {
+      meteors.push({ y: Math.round(my), x: Math.round(road.left + 40 + rng() * (roadW - 80)) });
+    }
+    par = Math.round(par * Math.pow(0.97, meteors.length));
+  }
+
+  return {
+    level,
+    segments,
+    finishY,
+    ladder: buildLadder(par),
+    par,
+    difficulty: diff,
+    hard,
+    biome: biome.id,
+    event,
+    meteors,
+    boss,
+  };
+}
+
+/** Shield and clone from level 3, flamethrower from 6, giant from 9. */
+function pickPower(level: number, roll: number): PowerType {
+  const pool: PowerType[] = ['shield', 'clone'];
+  if (level >= 6) pool.push('flame');
+  if (level >= 9) pool.push('giant');
+  return pool[Math.floor(roll * pool.length)];
+}
+
+/** Enemy types unlock as levels go up: brutes at 4, runners at 7, shooters at 10. */
+function pickEnemy(level: number, roll: number): EnemyType {
+  const pool: EnemyType[] = ['soldier'];
+  if (level >= 4) pool.push('brute');
+  if (level >= 7) pool.push('runner');
+  if (level >= 10) pool.push('shooter');
+  return pool[Math.floor(roll * pool.length)];
+}
+
+function biomeHazard(kind: string, y: number, rng: () => number, diff: number, road: TrackBounds): Hazard {
+  const roadW = road.right - road.left;
+  const mid = (road.left + road.right) / 2;
+  switch (kind) {
+    case 'laser': {
+      const gapW = Math.round(240 - diff * 50);
+      return { kind: 'laser', y, x: mid, amp: roadW / 2 - gapW / 2 - 6, speed: 0.9 + diff * 1.1 + rng() * 0.3, phase: rng() * Math.PI * 2, gapW };
+    }
+    case 'lava': {
+      // One wide pool hugging a side of the road.
+      const w = Math.round(roadW * (0.3 + diff * 0.1));
+      const x = rng() < 0.5 ? road.left : road.right - w;
+      return { kind: 'lava', y, x, w, h: 150 };
+    }
+    case 'ice':
+      return { kind: 'ice', y, h: 320, push: (rng() < 0.5 ? -1 : 1) * Math.round(110 + diff * 90) };
+    case 'spinner':
+      return { kind: 'spinner', y, x: mid, len: Math.round(roadW * 0.42), speed: (rng() < 0.5 ? -1 : 1) * (1.3 + diff * 1.2), phase: rng() * Math.PI };
+    default:
+      return { kind: 'blackhole', y, x: Math.round(mid + (rng() * 2 - 1) * roadW * 0.25), core: Math.round(34 + diff * 12), pull: 230 };
+  }
 }
 
 /**

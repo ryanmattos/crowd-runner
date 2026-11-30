@@ -104,6 +104,13 @@ class SfxImpl {
     this.noiseBurst(0.5, 4000, 0.15, 9000);
   }
 
+  /** Power-up picked up: a quick rising zap. */
+  powerUp(): void {
+    if (!this.ready('power')) return;
+    this.tone({ freq: 300, to: 1400, dur: 0.22, type: 'sawtooth', vol: 0.12 });
+    [880, 1175, 1760].forEach((f, i) => this.tone({ freq: f, dur: 0.1, type: 'triangle', vol: 0.2, at: 0.12 + i * 0.05 }));
+  }
+
   /** Player level up on the result screen. */
   levelUp(): void {
     if (!this.ready('levelup')) return;

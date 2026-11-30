@@ -71,6 +71,58 @@ swinging from 50 to 2,600 runners. Enemy crowds are capped per level.
 through 50 levels buying the cheapest unlocked perk, with crits, `?` gates
 and level scale, to check perk pacing.
 
+### Biomes and events
+
+The biome changes every 5 levels and cycles (`run/biomes.ts`, look in
+`run/BiomeView.ts`). Each has its own palette, side decor, ambient particles
+and a hazard that replaces some saws/holes from level 2:
+
+| Biome | Hazard |
+|---|---|
+| NEON CITY | laser fence with a sliding gap (aim for the gap) |
+| LAVA DESERT | lava pools (burn) |
+| FROZEN PEAKS | ice patch: steering goes mushy and the crowd slides |
+| TOXIC FOREST | spinning bar |
+| DEEP SPACE | black hole that pulls the crowd and eats its core |
+
+About one level in three (never HARD levels, the breather after them, or
+levels 1–2) gets a seeded event: **GOLD RUSH** (coin lines on the road, worth
+`roadCoinValue(level)` each), **FRENZY** (30% faster, every gate row is good)
+or **METEOR SHOWER** (meteors land on marked shadows). A banner names the
+biome and event at the start of each level.
+
+### Enemies and bosses
+
+Enemy groups come in four types (`EnemyType` in `levelGen.ts`, look in
+`ENEMY_STYLE` in `RunScene.ts`), unlocking as levels go up:
+
+| Type | From | Behavior |
+|---|---|---|
+| soldier | 1 | red crowd, swarms toward your lane when close |
+| brute | 4 | big bodies (1 sprite = 5 people) that never move, so you can steer around them |
+| runner | 7 | orange, smaller, charges from far away |
+| shooter | 10 | purple, stands on the shoulder and fires at your crowd; crush it or run past |
+
+Every HARD level (5, 10, 15...) ends with a **boss** in the slot before the
+finish line. Its HP is ~40–50% of par. The crowd throws itself at it, and
+every 1.3 s it slams back and takes 8% of the crowd. Beat it for **BOSS DOWN!**
+and a chest worth 3x–8x the level's base coins (RNG, with the coin perk), then
+the crowd that's left climbs the ladder.
+
+### Power-ups
+
+From level 3, one to three power-up orbs sit on the road between a gate row
+and the next hazard (`PowerDef`, placed with their own RNG so the rest of the
+level layout doesn't change). Run through one to activate it; a HUD in the top
+left shows which one is active and the time left (it blinks in the last second).
+
+| Power-up | From | Effect |
+|---|---|---|
+| SHIELD | 3 | 4.5 s: hazards, shots, meteors and boss slams can't touch the crowd |
+| CLONE x2 | 3 | 6.5 s: good gates give double (stacks with crits) |
+| FLAMETHROWER | 6 | 5 s: a fire cone melts enemy groups ahead in your lane, and burns bosses |
+| GIANT | 9 | 4.5 s: giant runners ignore hazards and lose 1 for every 3 enemies they stomp |
+
 ### Coins and meta-progression
 
 - Win: `baseCoins(level) × ladder step × coin bonus × player level bonus`,
@@ -93,7 +145,17 @@ and level scale, to check perk pacing.
   `levelScale(start) = (start/10)^0.85` scales every absolute amount in the
   level (±N gates, enemies, par, ladder costs) so a bigger start keeps an edge
   without making levels trivial, and the numbers on screen keep growing.
-- Skins: bought with coins, or **SUNSET**, unlocked by watching 3 rewarded ads.
+- **Skins** (`SKINS` in `meta/economy.ts`) have a rarity, a body shape, a
+  passive ability and, from epic up, a particle trail: LIME (+15% start),
+  BUBBLEGUM (+25% XP), SUNSET (starts with CLONE, 3 rewarded ads), NINJA (+10%
+  crit), ROBOT (starts with SHIELD), ZOMBIE (25% of beaten foes join), GHOST
+  (half the crowd floats over holes and lava), CLOVER (+5 LUCK), GOLD (+50%
+  coins), KING (random starting power-up, +20% crowd). Some are coin buys,
+  some are chest only.
+- **Mystery chest** in the SKINS tab, for coins (`chestPrice(level)`) or a
+  rewarded ad: rolls COMMON 55% / RARE 30% / EPIC 12% / LEGENDARY 3%, then an
+  unowned skin of that rarity (equipped right away); if you own them all it pays
+  coins. Opening is a full-screen reveal in the rarity color.
 - Save is v3 (`xp` plus the new perk levels); v1/v2 saves migrate (XP is
   seeded from the level reached) and every field is clamped on load.
 

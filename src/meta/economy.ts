@@ -54,6 +54,16 @@ export function winCoins(level: number, ladderMult: number, coinLevel: number, p
   return Math.round(baseCoins(level) * ladderMult * coinMultiplier(coinLevel) * levelCoinMultiplier(playerLevel));
 }
 
+/** Value of one GOLD RUSH coin picked up on the road (before the coin perk). */
+export function roadCoinValue(level: number): number {
+  return Math.max(1, Math.round(baseCoins(level) * 0.08));
+}
+
+/** Boss chest: 3x to 8x the level's base coins (RNG at open time). */
+export function chestCoins(level: number, roll: number): number {
+  return Math.round(baseCoins(level) * (3 + roll * 5));
+}
+
 /**
  * Small consolation on a loss, scaled by how far the crowd got (0..1), so a
  * bad run still moves the next upgrade a little closer.
@@ -212,27 +222,105 @@ export function rollMystery(rng: () => number, luck: number): MysteryOutcome {
 
 // ---- skins ------------------------------------------------------------------
 
+export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export const RARITY: Record<Rarity, { name: string; color: number; css: string; weight: number }> = {
+  common: { name: 'COMMON', color: 0x9aa4b8, css: '#c3cad8', weight: 55 },
+  rare: { name: 'RARE', color: 0x3ea6ff, css: '#5cb8ff', weight: 30 },
+  epic: { name: 'EPIC', color: 0xb44bff, css: '#cf8aff', weight: 12 },
+  legendary: { name: 'LEGENDARY', color: 0xffb000, css: '#ffd23f', weight: 3 },
+};
+
+/** Passive bonuses a skin gives during a run. All optional. */
+export interface SkinAbility {
+  /** Starting crowd multiplier. */
+  start?: number;
+  /** XP multiplier. */
+  xp?: number;
+  /** Coin multiplier. */
+  coins?: number;
+  /** Added crit chance (0.1 = +10%). */
+  crit?: number;
+  /** Added LUCK perk levels. */
+  luck?: number;
+  /** Share of a beaten enemy group that joins your crowd. */
+  convert?: number;
+  /** Chance a runner survives a hole or lava. */
+  holeSafe?: number;
+  /** Power-up active at the start of every run ('random' picks one). */
+  power?: 'shield' | 'clone' | 'random';
+}
+
 export interface SkinDef {
   id: string;
   name: string;
+  rarity: Rarity;
   color: number;
-  /** Coin price; 0 = free. Ignored when `ads` is set. */
+  /** Runner texture: body shape. */
+  shape: 'runner' | 'runner_ninja' | 'runner_robot' | 'runner_zombie' | 'runner_ghost' | 'runner_king';
+  /** Particle trail behind the crowd (epic and legendary). */
+  trail?: number;
+  ability: SkinAbility;
+  /** Short ability text for the shop. */
+  perk: string;
+  /** Coin price; 0 = free. Ignored when `ads` is set or `chestOnly`. */
   price: number;
   /** Unlocked by watching this many rewarded ads instead of paying. */
   ads?: number;
+  /** Only found in chests. */
+  chestOnly?: boolean;
 }
 
 export const SKINS: SkinDef[] = [
-  { id: 'classic', name: 'CLASSIC', color: 0x3ee6ff, price: 0 },
-  { id: 'lime', name: 'LIME', color: 0x9dff3e, price: 250 },
-  { id: 'bubblegum', name: 'BUBBLEGUM', color: 0xff7ad9, price: 600 },
-  { id: 'sunset', name: 'SUNSET', color: 0xff9a3e, ads: 3, price: 0 },
-  { id: 'ghost', name: 'GHOST', color: 0xf2f2ff, price: 1500 },
-  { id: 'gold', name: 'GOLD', color: 0xffd23f, price: 4000 },
+  { id: 'classic', name: 'CLASSIC', rarity: 'common', color: 0x3ee6ff, shape: 'runner', ability: {}, perk: 'No bonus', price: 0 },
+  { id: 'lime', name: 'LIME', rarity: 'common', color: 0x9dff3e, shape: 'runner', ability: { start: 1.15 }, perk: '+15% start crowd', price: 300 },
+  { id: 'bubblegum', name: 'BUBBLEGUM', rarity: 'common', color: 0xff7ad9, shape: 'runner', ability: { xp: 1.25 }, perk: '+25% XP', price: 700 },
+  { id: 'sunset', name: 'SUNSET', rarity: 'rare', color: 0xff9a3e, shape: 'runner', ability: { power: 'clone' }, perk: 'Starts with CLONE x2', price: 0, ads: 3 },
+  { id: 'ninja', name: 'NINJA', rarity: 'rare', color: 0x6a7095, shape: 'runner_ninja', ability: { crit: 0.1 }, perk: '+10% crit chance', price: 2500 },
+  { id: 'robot', name: 'ROBOT', rarity: 'rare', color: 0xb8c4d6, shape: 'runner_robot', ability: { power: 'shield' }, perk: 'Starts with SHIELD', price: 0, chestOnly: true },
+  { id: 'zombie', name: 'ZOMBIE', rarity: 'epic', color: 0x7fc65a, shape: 'runner_zombie', trail: 0x7dff3a, ability: { convert: 0.25 }, perk: '25% of beaten foes join', price: 0, chestOnly: true },
+  { id: 'ghost', name: 'GHOST', rarity: 'epic', color: 0xf2f2ff, shape: 'runner_ghost', trail: 0xc9d4ff, ability: { holeSafe: 0.5 }, perk: 'Half float over holes', price: 9000 },
+  { id: 'clover', name: 'CLOVER', rarity: 'epic', color: 0x2ee59d, shape: 'runner', trail: 0x2ee59d, ability: { luck: 5 }, perk: '+5 LUCK', price: 0, chestOnly: true },
+  { id: 'gold', name: 'GOLD', rarity: 'legendary', color: 0xffd23f, shape: 'runner', trail: 0xffd23f, ability: { coins: 1.5 }, perk: '+50% coins', price: 25000 },
+  { id: 'king', name: 'KING', rarity: 'legendary', color: 0xff4f7b, shape: 'runner_king', trail: 0xffd23f, ability: { power: 'random', start: 1.2 }, perk: 'Power-up + 20% crowd', price: 0, chestOnly: true },
 ];
 
 export const DEFAULT_SKIN = SKINS[0].id;
 
 export function skinById(id: string): SkinDef {
   return SKINS.find((s) => s.id === id) ?? SKINS[0];
+}
+
+// ---- chests -------------------------------------------------------------------
+
+/** Coin price of a shop chest; grows with the level you've reached. */
+export function chestPrice(level: number): number {
+  const raw = 800 * Math.pow(1.08, Math.max(0, level - 1));
+  const step = Math.pow(10, Math.floor(Math.log10(raw)) - 1);
+  return Math.round(raw / step) * step;
+}
+
+export type ChestResult = { kind: 'skin'; skin: SkinDef } | { kind: 'coins'; coins: number; rarity: Rarity };
+
+/**
+ * Opens a chest: rolls a rarity (55/30/12/3), then a skin of that rarity you
+ * don't own yet. If you own them all, the chest pays coins instead, worth
+ * more for rarer rolls.
+ */
+export function openChest(owned: readonly string[], level: number, rng: () => number): ChestResult {
+  const order: Rarity[] = ['common', 'rare', 'epic', 'legendary'];
+  const total = order.reduce((a, r) => a + RARITY[r].weight, 0);
+  let roll = rng() * total;
+  let rarity: Rarity = 'common';
+  for (const r of order) {
+    roll -= RARITY[r].weight;
+    if (roll < 0) {
+      rarity = r;
+      break;
+    }
+  }
+  const pool = SKINS.filter((k) => k.rarity === rarity && !owned.includes(k.id) && !k.ads);
+  if (pool.length) return { kind: 'skin', skin: pool[Math.floor(rng() * pool.length)] };
+  const mult = { common: 0.4, rare: 0.8, epic: 1.6, legendary: 4 }[rarity];
+  return { kind: 'coins', coins: Math.round(chestPrice(level) * mult), rarity };
 }
