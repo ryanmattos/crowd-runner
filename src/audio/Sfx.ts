@@ -33,6 +33,11 @@ const MIN_GAP_MS: Record<string, number> = {
   clash: 40,
   tick: 30,
   coin: 45,
+  shoot: 70,
+  zap: 60,
+  boom: 60,
+  laser: 110,
+  chestTap: 40,
 };
 
 class SfxImpl {
@@ -187,6 +192,47 @@ class SfxImpl {
   whoosh(): void {
     if (!this.ready('whoosh')) return;
     this.noiseBurst(0.3, 800, 0.18, 3200);
+  }
+
+  /** Blaster bolt: a soft, quick pew. Throttled so a volley stays light. */
+  shoot(): void {
+    if (!this.ready('shoot')) return;
+    this.tone({ freq: Phaser.Math.Between(1300, 1500), to: 500, dur: 0.07, type: 'square', vol: 0.05 });
+  }
+
+  /** Tesla chain: crackle. */
+  zap(): void {
+    if (!this.ready('zap')) return;
+    this.noiseBurst(0.09, 4200, 0.16, 1800);
+    this.tone({ freq: 90, dur: 0.08, type: 'sawtooth', vol: 0.08 });
+  }
+
+  /** Rocket impact: low thump plus noise. */
+  boom(): void {
+    if (!this.ready('boom')) return;
+    this.noiseBurst(0.22, 500, 0.32, 160);
+    this.tone({ freq: 140, to: 45, dur: 0.22, type: 'sine', vol: 0.3 });
+  }
+
+  /** Laser beam hum while it's hitting something. */
+  laser(): void {
+    if (!this.ready('laser')) return;
+    this.tone({ freq: 220, to: 240, dur: 0.12, type: 'sawtooth', vol: 0.035 });
+  }
+
+  /** Chest being tapped open: each tap `i` (0..2) knocks harder and higher. */
+  chestTap(i: number): void {
+    if (!this.ready('chestTap')) return;
+    this.noiseBurst(0.08, 900 + i * 500, 0.3);
+    this.tone({ freq: 200 + i * 120, to: 90, dur: 0.12, type: 'square', vol: 0.14 });
+    this.tone({ freq: 660 * Math.pow(1.26, i), dur: 0.14, type: 'triangle', vol: 0.2, at: 0.03 });
+  }
+
+  /** Rising shimmer before the reveal. */
+  riser(): void {
+    if (!this.ready('riser')) return;
+    this.noiseBurst(0.6, 600, 0.14, 5000);
+    this.tone({ freq: 300, to: 1400, dur: 0.6, type: 'sine', vol: 0.12 });
   }
 
   // ---- plumbing ------------------------------------------------------------

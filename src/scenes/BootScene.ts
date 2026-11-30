@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { COLORS, GAME_HEIGHT, GAME_WIDTH, SCENES } from '../config';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
-import { makeFxTextures } from '../ui/fxTextures';
+import { makeFxTextures, shade } from '../ui/fxTextures';
 
 /**
  * Shows the loading screen, tells the SDK the first frame is up, builds the
@@ -192,6 +192,54 @@ export class BootScene extends Phaser.Scene {
     orb('power_giant', 0xd9a800, () => {
       g.fillCircle(28, 18, 5).fillRoundedRect(21, 24, 14, 16, 4);
     });
+
+    // Weapon glyphs, shared by road crates, drops and the HUD.
+    const glyphs: Record<string, () => void> = {
+      blaster: () => {
+        g.fillRoundedRect(15, 21, 26, 9, 3).fillRect(38, 23, 5, 5).fillRoundedRect(17, 27, 8, 12, 2);
+      },
+      laser: () => {
+        g.fillRect(25, 11, 6, 26).fillCircle(28, 40, 6).fillStyle(0x3ef2ff).fillRect(27, 11, 2, 26);
+      },
+      rockets: () => {
+        g.fillTriangle(28, 10, 21, 22, 35, 22).fillRect(21, 22, 14, 14).fillTriangle(21, 28, 14, 40, 21, 36).fillTriangle(35, 28, 42, 40, 35, 36);
+        g.fillStyle(0xffd23f).fillTriangle(23, 37, 33, 37, 28, 46);
+      },
+      tesla: () => {
+        g.fillTriangle(32, 9, 17, 31, 29, 29).fillTriangle(25, 27, 40, 26, 23, 47);
+      },
+      might: () => {
+        g.fillRect(26, 9, 5, 24).fillTriangle(26, 9, 31, 9, 28.5, 5).fillRect(19, 32, 19, 4).fillRect(26, 36, 5, 9).fillCircle(28.5, 46, 3);
+      },
+      recruit: () => {
+        g.fillCircle(23, 20, 5).fillRoundedRect(17, 27, 12, 14, 4).fillRect(32, 27, 12, 4).fillRect(36, 23, 4, 12);
+      },
+      swift: () => {
+        g.fillTriangle(14, 16, 26, 28, 14, 40).fillTriangle(26, 16, 38, 28, 26, 40).fillRect(10, 26, 6, 4);
+      },
+    };
+    // Road crates: rounded squares, so they read differently from power-up orbs.
+    const crate = (key: string, color: number, glyph: () => void) => {
+      g.clear();
+      for (let r = 0; r < 4; r++) g.fillStyle(color, 0.12).fillRoundedRect(r * 2, r * 2, 56 - r * 4, 56 - r * 4, 14);
+      g.fillStyle(shade(color, -0.35)).fillRoundedRect(8, 10, 40, 40, 9);
+      g.fillStyle(color).fillRoundedRect(8, 7, 40, 40, 9).lineStyle(3, 0xffffff, 0.95).strokeRoundedRect(8, 7, 40, 40, 9);
+      g.fillStyle(0xffffff);
+      glyph();
+      g.generateTexture(key, 56, 56);
+    };
+    crate('weapon_blaster', 0xc42fb8, glyphs.blaster);
+    crate('weapon_laser', 0x1a9fb8, glyphs.laser);
+    crate('weapon_rockets', 0xd9620f, glyphs.rockets);
+    crate('weapon_tesla', 0x6fb51a, glyphs.tesla);
+    orb('drop_blaster', 0xc42fb8, glyphs.blaster);
+    orb('drop_might', 0xd42a55, glyphs.might);
+    orb('drop_recruit', 0x1fb377, glyphs.recruit);
+    orb('drop_swift', 0xd9a800, glyphs.swift);
+
+    // Rocket projectile (points up).
+    g.clear().fillStyle(0xffffff).fillTriangle(6, 0, 0, 8, 12, 8).fillRect(1, 8, 10, 12).fillStyle(0xff8a1f).fillTriangle(0, 14, -1, 22, 4, 18).fillTriangle(12, 14, 13, 22, 8, 18);
+    g.generateTexture('rocket', 13, 22);
 
     // Laser emitter post.
     g.clear().fillStyle(0x3a2a70).fillRoundedRect(0, 0, 18, 34, 5).fillStyle(0xff5cf0).fillCircle(9, 12, 5);

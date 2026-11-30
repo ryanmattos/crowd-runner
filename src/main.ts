@@ -48,3 +48,6 @@ Platform.onResume(() => {
 Platform.onAudioEnabledChange((enabled) => {
   game.sound.mute = !enabled;
 });
+
+// Dev-only handle for playtest scripts; stripped from production builds.
+if (import.meta.env.DEV) (window as unknown as { __game: Phaser.Game }).__game = game;
