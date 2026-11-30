@@ -9,7 +9,8 @@ import { createRng } from '../util/rng';
  * screen space as the world scrolls.
  */
 
-export type Op = '+' | 'x' | '-' | '÷';
+/** '?' is a mystery gate: it rolls its real effect when the crowd walks through. */
+export type Op = '+' | 'x' | '-' | '÷' | '?';
 export interface GateDef {
   op: Op;
   value: number;
@@ -85,7 +86,9 @@ export interface TrackBounds {
 export const START_COUNT = 10;
 export const SEGMENT_SPACING = 400;
 export const FIRST_SEGMENT_Y = 600;
-export const LADDER_MULTS = [1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+export const LADDER_MULTS = [1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 8, 10, 15, 20];
+/** Steps up to x5 are tuned to par; the ones above need crits, jackpots or upgrades. */
+const BASE_STEPS = 8;
 
 export function applyGate(count: number, g: GateDef): number {
   switch (g.op) {
@@ -97,6 +100,9 @@ export function applyGate(count: number, g: GateDef): number {
       return count * g.value;
     case '÷':
       return Math.floor(count / g.value);
+    case '?':
+      // Unknown until rolled; the generator plans as if it changed nothing.
+      return count;
   }
 }
 
@@ -114,12 +120,50 @@ export function difficultyOf(level: number): { diff: number; hard: boolean } {
   return { diff: Math.max(0, Math.min(1.2, diff)), hard };
 }
 
-/** Crowd size the gates are tuned to deliver at the finish (before hazards). */
+/**
+ * Crowd size the gates are tuned to deliver at the finish (before hazards).
+ * Grows ~13% a level, so numbers keep getting bigger and the START CROWD perk
+ * has a curve to keep up with: ~70 at level 1, ~300 at 10, ~2.4K at 30, ~25K at 50.
+ */
 export function targetCrowd(level: number): number {
-  return Math.round(70 + 14 * Math.min(level, 40) + 4 * Math.max(0, level - 40));
+  return Math.round(60 * Math.pow(1.13, level - 1) + 12 * level);
 }
 
-export function generateLevel(level: number, road: TrackBounds): LevelDef {
+/** Chance that a row's second gate is a "?" instead of a plain bad gate. */
+export function mysteryChance(level: number): number {
+  return level < 2 ? 0 : 0.14 + 0.08 * Math.min(1, level / 15);
+}
+
+/**
+ * How much bigger a level is built for a player who starts with `start`
+ * runners instead of START_COUNT. Gates multiply, so a 10x start would mean a
+ * 10x finish and every level would be a walkover. Scaling the level by
+ * (start/10)^0.85 keeps an edge for a bigger start (a 100x start still
+ * arrives with ~2x par) while the numbers on screen keep growing.
+ */
+export function levelScale(start: number): number {
+  return Math.max(1, Math.pow(Math.max(1, start) / START_COUNT, 0.85));
+}
+
+/**
+ * Builds `level`. `scale` (see levelScale) multiplies every absolute amount:
+ * +N / -N gates, enemy crowds, par and ladder costs. x and ÷ stay as they are.
+ */
+export function generateLevel(level: number, road: TrackBounds, scale = 1): LevelDef {
+  const def = generateBase(level, road);
+  if (scale === 1) return def;
+  const big = (n: number) => Math.max(1, Math.round(n * scale));
+  const segments = def.segments.map((s): Segment => {
+    if (s.kind === 'enemy') return { ...s, count: big(s.count) };
+    if (s.kind !== 'gates') return s;
+    const g = (d: GateDef): GateDef => (d.op === '+' || d.op === '-' ? { ...d, value: big(d.value) } : d);
+    return { ...s, left: g(s.left), right: g(s.right) };
+  });
+  const par = big(def.par);
+  return { ...def, segments, par, ladder: buildLadder(par) };
+}
+
+function generateBase(level: number, road: TrackBounds): LevelDef {
   const rng = createRng(level * 9973 + 17);
   const roadW = road.right - road.left;
   const mid = (road.left + road.right) / 2;
@@ -137,6 +181,8 @@ export function generateLevel(level: number, road: TrackBounds): LevelDef {
   const goodGate = (par: number, target: number): GateDef => {
     const ratio = target / par;
     // Multipliers feel best, so use them whenever they don't overshoot much.
+    if (ratio >= 4.6 && rng() < 0.6) return { op: 'x', value: 5 };
+    if (ratio >= 3.6 && rng() < 0.65) return { op: 'x', value: 4 };
     if (ratio >= 2.6 && rng() < 0.7) return { op: 'x', value: 3 };
     if (ratio >= 1.7 && rng() < 0.75) return { op: 'x', value: 2 };
     return { op: '+', value: Math.max(4, Math.round((target - par) * between(0.85, 1.15))) };
@@ -165,7 +211,8 @@ export function generateLevel(level: number, road: TrackBounds): LevelDef {
   for (let i = 0; i < gateRows; i++) {
     const best = goodGate(par, want(i));
     const bothGood = rng() < 0.3 - diff * 0.2 - (hard ? 0.1 : 0);
-    const other = bothGood ? weakerGate(par, best) : badGate(par);
+    const mystery = !bothGood && rng() < mysteryChance(level);
+    const other: GateDef = bothGood ? weakerGate(par, best) : mystery ? { op: '?', value: 0 } : badGate(par);
     const goodLeft = rng() < 0.5;
     const left = goodLeft ? best : other;
     const right = goodLeft ? other : best;
@@ -218,13 +265,22 @@ export function generateLevel(level: number, road: TrackBounds): LevelDef {
 
 /**
  * Step costs grow as you climb. Arriving with `par` runners (perfect gate
- * choices) reaches about x4; clearing x5 needs 1.3x par.
+ * choices) reaches about x4; clearing x5 needs 1.3x par. Above x5 every step
+ * costs 1.7x the one before: x20 needs ~9x par, which only crits, jackpots
+ * and a strong START CROWD get you.
  */
 export function buildLadder(par: number): LadderStep[] {
-  const weights = LADDER_MULTS.map((_, i) => 1 + i * 0.3);
+  const weights = LADDER_MULTS.slice(0, BASE_STEPS).map((_, i) => 1 + i * 0.3);
   const sum = weights.reduce((a, b) => a + b, 0);
   const total = par * 1.3;
-  return LADDER_MULTS.map((mult, i) => ({ mult, cost: Math.max(1, Math.round((total * weights[i]) / sum)) }));
+  const steps: LadderStep[] = [];
+  let last = 0;
+  LADDER_MULTS.forEach((mult, i) => {
+    const raw = i < BASE_STEPS ? (total * weights[i]) / sum : last * 1.7;
+    last = raw;
+    steps.push({ mult, cost: Math.max(1, Math.round(raw)) });
+  });
+  return steps;
 }
 
 /** Highest multiplier a crowd of `count` reaches, and how many it spends. */

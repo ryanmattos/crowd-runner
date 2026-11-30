@@ -1,5 +1,5 @@
 import type { SaveData } from '../save/SaveManager';
-import { skinById, upgradeCost, type UpgradeId } from './economy';
+import { playerLevelOf, skinById, UPGRADES, upgradeCost, type UpgradeId } from './economy';
 
 /**
  * Shop rules as pure functions over the save. Each returns the save patch to
@@ -9,6 +9,7 @@ import { skinById, upgradeCost, type UpgradeId } from './economy';
 export type SavePatch = Partial<Omit<SaveData, 'version'>>;
 
 export function buyUpgrade(s: Readonly<SaveData>, id: UpgradeId): SavePatch | null {
+  if (playerLevelOf(s.xp).level < UPGRADES[id].unlockAt) return null;
   const cost = upgradeCost(id, s.upgrades[id]);
   if (cost === null || s.coins < cost) return null;
   return { coins: s.coins - cost, upgrades: { ...s.upgrades, [id]: s.upgrades[id] + 1 } };

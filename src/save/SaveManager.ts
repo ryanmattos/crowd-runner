@@ -1,4 +1,4 @@
-import { DEFAULT_SKIN, SKINS, UPGRADES, type UpgradeId } from '../meta/economy';
+import { DEFAULT_SKIN, SKINS, UPGRADES, UPGRADE_IDS, type UpgradeId } from '../meta/economy';
 import { Platform } from '../platform/Platform';
 
 /**
@@ -8,13 +8,15 @@ import { Platform } from '../platform/Platform';
  * whenever the shape changes. Keep the JSON well under 500 KiB.
  */
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export interface SaveData {
   version: number;
   coins: number;
   bestScore: number;
   level: number;
+  /** Lifetime XP; the player level is derived from it (see playerLevelOf). */
+  xp: number;
   /** Bought level of each upgrade. */
   upgrades: Record<UpgradeId, number>;
   /** Owned skin ids. */
@@ -31,7 +33,8 @@ function defaults(): SaveData {
     coins: 0,
     bestScore: 0,
     level: 1,
-    upgrades: { start: 0, coins: 0 },
+    xp: 0,
+    upgrades: { start: 0, coins: 0, critChance: 0, critPower: 0, luck: 0 },
     skins: [DEFAULT_SKIN],
     skin: DEFAULT_SKIN,
     skinAds: {},
@@ -52,7 +55,17 @@ function migrate(raw: AnySave): SaveData {
   if (from < 2) {
     data.version = 2;
   }
-  // Future: if (from < 3) { ...; data.version = 3; }
+  // v2 -> v3: player XP and the crit / luck perks. Old START CROWD and COIN
+  // BONUS levels carry over as-is (the new curves only give more per level);
+  // XP starts from what the reached level would have earned.
+  if (from < 3) {
+    const lvl = typeof data.level === 'number' ? data.level : 1;
+    let xp = 0;
+    for (let l = 1; l < lvl; l++) xp += 20 + 4 * l;
+    data.xp = xp;
+    data.version = 3;
+  }
+  // Future: if (from < 4) { ...; data.version = 3; }
 
   return sanitize({ ...defaults(), ...data, version: SAVE_VERSION } as SaveData);
 }
@@ -75,10 +88,10 @@ function sanitize(d: SaveData): SaveData {
     coins: num(d.coins, 0, 0),
     bestScore: num(d.bestScore, 0, 0),
     level: num(d.level, 1, 1),
-    upgrades: {
-      start: Math.min(UPGRADES.start.maxLevel, num(up.start, 0, 0)),
-      coins: Math.min(UPGRADES.coins.maxLevel, num(up.coins, 0, 0)),
-    },
+    xp: num(d.xp, 0, 0),
+    upgrades: Object.fromEntries(
+      UPGRADE_IDS.map((id) => [id, Math.min(UPGRADES[id].maxLevel, num(up[id], 0, 0))]),
+    ) as Record<UpgradeId, number>,
     skins: [...new Set(skins)],
     skin: skins.includes(d.skin) ? d.skin : DEFAULT_SKIN,
     skinAds,

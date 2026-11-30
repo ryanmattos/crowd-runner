@@ -3,6 +3,7 @@ import { COLORS, GAME_HEIGHT, GAME_WIDTH, SCENES } from '../config';
 import {
   applyGate,
   generateLevel,
+  levelScale,
   START_COUNT,
   type EnemyDef,
   type GateDef,
@@ -11,7 +12,19 @@ import {
   type LevelDef,
   type SawDef,
 } from '../run/levelGen';
-import { lossCoins, skinById, startBonus, winCoins } from '../meta/economy';
+import {
+  critChance,
+  critPower,
+  lossCoins,
+  lossXp,
+  playerLevelOf,
+  rollMystery,
+  skinById,
+  startCrowd,
+  winCoins,
+  winXp,
+} from '../meta/economy';
+import { fmt, fmtMult } from '../util/format';
 import { SaveManager } from '../save/SaveManager';
 import { Sfx } from '../audio/Sfx';
 
@@ -37,6 +50,12 @@ export interface RunResult {
   multiplier: number;
   /** Coins earned, with the coin upgrade applied (consolation coins on a loss). */
   coins: number;
+  /** Player XP earned. */
+  xp: number;
+  /** Biggest crowd during the run. */
+  peak: number;
+  crits: number;
+  jackpots: number;
 }
 
 const ROAD_LEFT = 50;
@@ -58,7 +77,9 @@ const BATTLE_TICK_MS = 45;
 const FONT = 'Arial Black, Arial, sans-serif';
 const FLOATERS = 16;
 const LOSS_FLUSH_S = 0.16;
-const MILESTONES = [50, 100, 250, 500, 1000, 2500, 5000];
+const MILESTONES = [50, 100, 250, 500, 1e3, 2.5e3, 5e3, 1e4, 2.5e4, 5e4, 1e5, 2.5e5, 5e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12];
+const MYSTERY_TINT = 0xa24bff;
+const GOLD = 0xffd23f;
 const STREAK_WORDS = ['', '', 'NICE!', 'GREAT!', 'AWESOME!', 'INSANE!', 'UNSTOPPABLE!'];
 
 interface Scroller {
@@ -68,6 +89,8 @@ interface Scroller {
 
 interface GateRow {
   def: GateRowDef;
+  /** Mystery panels (cycle colors until reached). */
+  mystery: Phaser.GameObjects.Image[];
   used: boolean;
   panels: Phaser.GameObjects.Image[];
   labels: Phaser.GameObjects.Text[];
@@ -157,6 +180,15 @@ export class RunScene extends Phaser.Scene {
   private pendingLoss = 0;
   private lossClock = 0;
   private nextMilestone = 0;
+  // Meta: perks and player level for this run.
+  private playerLevel = 1;
+  private critLvl = 0;
+  private critPowLvl = 0;
+  private luckLvl = 0;
+  private peak = 0;
+  private crits = 0;
+  private jackpots = 0;
+  private flash!: Phaser.GameObjects.Rectangle;
 
   constructor() {
     super(SCENES.run);
@@ -165,7 +197,14 @@ export class RunScene extends Phaser.Scene {
   create(): void {
     const save = SaveManager.state;
     this.crowdColor = skinById(save.skin).color;
-    this.count = START_COUNT + startBonus(save.upgrades.start);
+    this.playerLevel = playerLevelOf(save.xp).level;
+    this.critLvl = save.upgrades.critChance;
+    this.critPowLvl = save.upgrades.critPower;
+    this.luckLvl = save.upgrades.luck;
+    this.count = startCrowd(save.upgrades.start, this.playerLevel, START_COUNT);
+    this.peak = this.count;
+    this.crits = 0;
+    this.jackpots = 0;
     this.crowdX = this.targetX = this.cx = GAME_WIDTH / 2;
     this.distance = 0;
     this.elapsed = 0;
@@ -197,7 +236,7 @@ export class RunScene extends Phaser.Scene {
     // Dev-only handle for playtest scripts; stripped from production builds.
     if (import.meta.env.DEV) (window as unknown as { __run: RunScene }).__run = this;
 
-    this.level = generateLevel(save.level, { left: ROAD_LEFT, right: ROAD_RIGHT });
+    this.level = generateLevel(save.level, { left: ROAD_LEFT, right: ROAD_RIGHT }, levelScale(this.count));
 
     this.drawRoad();
     this.buildLevel();
@@ -276,18 +315,21 @@ export class RunScene extends Phaser.Scene {
 
   private makeGateRow(def: GateRowDef): void {
     const half = ROAD_W / 2;
-    const row: GateRow = { def, used: false, panels: [], labels: [] };
+    const row: GateRow = { def, used: false, panels: [], labels: [], mystery: [] };
     [def.left, def.right].forEach((g: GateDef, i) => {
       const x = ROAD_LEFT + half * i + half / 2;
+      const mystery = g.op === '?';
       const good = g.op === '+' || g.op === 'x';
       const panel = this.add
         .image(x, 0, 'gate')
         .setDisplaySize(half - 16, 90)
-        .setTint(good ? COLORS.good : COLORS.bad)
-        .setAlpha(0.75)
+        .setTint(mystery ? MYSTERY_TINT : good ? COLORS.good : COLORS.bad)
+        .setAlpha(mystery ? 0.9 : 0.75)
         .setDepth(3);
+      if (mystery) row.mystery.push(panel);
+      const text = mystery ? '?' : `${g.op}${fmt(g.value)}`;
       const label = this.add
-        .text(x, 0, `${g.op}${g.value}`, { fontFamily: FONT, fontSize: '44px', color: '#ffffff', stroke: '#000000', strokeThickness: 6 })
+        .text(x, 0, text, { fontFamily: FONT, fontSize: mystery ? '56px' : '44px', color: '#ffffff', stroke: '#000000', strokeThickness: 6 })
         .setOrigin(0.5)
         .setDepth(4);
       this.scroll(panel, def.y);
@@ -325,7 +367,7 @@ export class RunScene extends Phaser.Scene {
       sprites.push(this.add.image(0, -100, 'runner').setTint(COLORS.bad).setFlipY(true).setDepth(5));
     }
     const label = this.add
-      .text(0, -100, String(def.count), { fontFamily: FONT, fontSize: '32px', color: '#ffd0dc', stroke: '#000000', strokeThickness: 6 })
+      .text(0, -100, fmt(def.count), { fontFamily: FONT, fontSize: '32px', color: '#ffd0dc', stroke: '#000000', strokeThickness: 6 })
       .setOrigin(0.5)
       .setDepth(20);
     this.enemies.push({ def, count: def.count, x: def.x, sprites, label, done: false });
@@ -340,22 +382,35 @@ export class RunScene extends Phaser.Scene {
       this.scroll(this.add.rectangle(x, 0, 20, 12, i % 2 ? 0xffffff : 0x000000).setDepth(2), finishY - 6);
     }
 
-    const from = Phaser.Display.Color.ValueToColor(COLORS.good);
-    const to = Phaser.Display.Color.ValueToColor(0xffd23f);
+    // Green to gold up to x5, then gold to hot pink for the "only with luck" steps.
+    const stops = [COLORS.good, GOLD, 0xff4fd8].map((v) => Phaser.Display.Color.ValueToColor(v));
+    const base = this.level.ladder.findIndex((s) => s.mult === 5);
     const n = this.level.ladder.length;
     this.level.ladder.forEach((step, i) => {
       const trackY = finishY + LADDER_GAP + i * STEP_H;
       const mid = trackY + STEP_H / 2;
-      const c = Phaser.Display.Color.Interpolate.ColorWithColor(from, to, n - 1, i);
+      const c =
+        i <= base
+          ? Phaser.Display.Color.Interpolate.ColorWithColor(stops[0], stops[1], base, i)
+          : Phaser.Display.Color.Interpolate.ColorWithColor(stops[1], stops[2], n - 1 - base, i - base);
       const color = Phaser.Display.Color.GetColor(c.r, c.g, c.b);
       // Each step is a little narrower than the one before: a staircase seen from above.
-      const w = ROAD_W - i * 14;
+      const w = ROAD_W - i * 12;
       const band = this.scroll(this.add.rectangle(GAME_WIDTH / 2, 0, w, STEP_H - 8, color, 0.85).setDepth(1), mid);
       this.scroll(this.add.rectangle(GAME_WIDTH / 2, 0, w, 6, 0x000000, 0.3).setDepth(1), trackY + 3);
       this.scroll(
         this.add
-          .text(GAME_WIDTH / 2, 0, `x${step.mult}`, { fontFamily: FONT, fontSize: '46px', color: '#ffffff', stroke: '#000000', strokeThickness: 7 })
+          .text(GAME_WIDTH / 2 - 40, 0, `x${fmtMult(step.mult)}`, { fontFamily: FONT, fontSize: i > base ? '52px' : '46px', color: '#ffffff', stroke: '#000000', strokeThickness: 7 })
           .setOrigin(0.5)
+          .setDepth(3),
+        mid,
+      );
+      // Runners it takes to climb this step.
+      this.scroll(
+        this.add
+          .text(GAME_WIDTH / 2 + w / 2 - 20, 0, fmt(step.cost), { fontFamily: FONT, fontSize: '22px', color: '#ffffff', stroke: '#000000', strokeThickness: 4 })
+          .setOrigin(1, 0.5)
+          .setAlpha(0.85)
           .setDepth(3),
         mid,
       );
@@ -459,6 +514,12 @@ export class RunScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(40)
       .setAlpha(0);
+    // Full-screen color flash for crits and jackpots.
+    this.flash = this.add
+      .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, GOLD)
+      .setScrollFactor(0)
+      .setDepth(39)
+      .setAlpha(0);
     this.bigText = this.add
       .text(GAME_WIDTH / 2, 170, '', { fontFamily: FONT, fontSize: '96px', color: COLORS.accent, stroke: '#000000', strokeThickness: 10 })
       .setOrigin(0.5)
@@ -496,7 +557,7 @@ export class RunScene extends Phaser.Scene {
       this.tgtX[i] = Math.cos(a) * rad;
       this.tgtY[i] = Math.sin(a) * rad * FLATTEN;
     }
-    this.counterText.setText(String(Math.max(0, this.count)));
+    this.counterText.setText(fmt(Math.max(0, this.count)));
   }
 
   private changeCount(next: number, quiet = false): void {
@@ -504,6 +565,7 @@ export class RunScene extends Phaser.Scene {
     this.count = Math.max(0, next);
     this.layoutCrowd();
     if (this.count > before) {
+      this.peak = Math.max(this.peak, this.count);
       this.punchCounter(1.5, '#ffffff');
       this.checkMilestone();
     } else if (this.count < before && !quiet) {
@@ -531,7 +593,7 @@ export class RunScene extends Phaser.Scene {
       hit = MILESTONES[this.nextMilestone++];
     }
     if (!hit) return;
-    this.floater(this.cx, PLAYER_Y - this.crowdRadius() * FLATTEN - 190, `${hit}!`, COLORS.accent, 56);
+    this.floater(this.cx, PLAYER_Y - this.crowdRadius() * FLATTEN - 190, `${fmt(hit)}!`, COLORS.accent, 56);
     this.confetti.explode(24, this.cx, PLAYER_Y - 40);
     Sfx.combo(6);
   }
@@ -613,6 +675,14 @@ export class RunScene extends Phaser.Scene {
     for (const s of this.stripes) {
       s.y = ((s.getData('base') as number) + this.distance) % (GAME_HEIGHT + 120);
     }
+    // Mystery gates shimmer through colors until you reach them.
+    const hue = (this.elapsed * 0.6) % 1;
+    const shimmer = Phaser.Display.Color.HSVToRGB(hue, 0.65, 1) as Phaser.Types.Display.ColorObject;
+    const shimmerTint = Phaser.Display.Color.GetColor(shimmer.r, shimmer.g, shimmer.b);
+    for (const row of this.gateRows) {
+      if (row.used) continue;
+      for (const p of row.mystery) p.setTint(shimmerTint);
+    }
     for (const saw of this.saws) {
       const d = saw.def;
       saw.x = d.x + Math.sin(this.elapsed * d.speed + d.phase) * d.amp;
@@ -643,7 +713,7 @@ export class RunScene extends Phaser.Scene {
       const a = i * GOLDEN;
       s.setVisible(true).setPosition(e.x + Math.cos(a) * rad, ey + Math.sin(a) * rad * FLATTEN + Math.sin(t * 11 + i) * 1.5);
     }
-    e.label.setText(String(e.count)).setPosition(e.x, ey - SPACING * Math.sqrt(visible) * FLATTEN - 34);
+    e.label.setText(fmt(e.count)).setPosition(e.x, ey - SPACING * Math.sqrt(visible) * FLATTEN - 34);
   }
 
   private updateCrowd(time: number, dt: number): void {
@@ -675,9 +745,71 @@ export class RunScene extends Phaser.Scene {
       const side = this.cx < GAME_WIDTH / 2 ? 0 : 1;
       const gate = side === 0 ? row.def.left : row.def.right;
       const before = this.count;
-      this.changeCount(applyGate(this.count, gate));
+      if (gate.op === '?') {
+        this.takeMystery(row, side, before);
+        continue;
+      }
+      let after = applyGate(this.count, gate);
+      let crit = 0;
+      if (after > before && Math.random() < critChance(this.critLvl)) {
+        crit = critPower(this.critPowLvl);
+        after = Math.round(before + (after - before) * crit);
+        this.crits++;
+      }
+      this.changeCount(after);
       this.gateFeedback(row, side, this.count - before, before);
+      if (crit) this.critFeedback(crit);
     }
+  }
+
+  /** "?" gate: roll it, show what it became, then apply it. */
+  private takeMystery(row: GateRow, side: number, before: number): void {
+    const m = rollMystery(Math.random, this.luckLvl);
+    const label = row.labels[side];
+    label.setText(`${m.op}${m.value}`);
+    row.panels[side].setTint(m.op === 'x' ? (m.jackpot ? GOLD : COLORS.good) : COLORS.bad);
+    const after = m.op === 'x' ? before * m.value : Math.floor(before / m.value);
+    this.changeCount(after);
+    this.gateFeedback(row, side, this.count - before, before);
+    if (m.jackpot) {
+      this.jackpots++;
+      this.jackpotFeedback();
+    } else if (m.op === 'x' && m.value >= 5) {
+      this.flashText(`x${m.value}!`, 1);
+      this.screenFlash(COLORS.good, 0.35);
+      Sfx.crit(0.6);
+    }
+  }
+
+  private critFeedback(power: number): void {
+    this.flashText(`CRIT x${fmtMult(power)}!`, 0.6 + Math.min(0.2, power / 25));
+    this.screenFlash(GOLD, 0.3);
+    this.cameras.main.shake(160, 0.01);
+    this.zoomPunch(1.08, 110);
+    this.freezeMs = 70;
+    this.sparks.explode(30, this.cx, PLAYER_Y - 40);
+    this.burst.setParticleTint(GOLD);
+    this.burst.explode(30, this.cx, PLAYER_Y - 40);
+    Sfx.crit(Math.min(1, power / 5));
+  }
+
+  private jackpotFeedback(): void {
+    this.screenFlash(GOLD, 0.8);
+    this.flashText('JACKPOT!', 0.85);
+    this.freezeMs = 260;
+    this.cameras.main.shake(500, 0.02);
+    this.zoomPunch(1.15, 200);
+    this.confetti.explode(90, GAME_WIDTH / 2, PLAYER_Y - 120);
+    this.time.delayedCall(200, () => this.confetti.explode(60, GAME_WIDTH * 0.2, PLAYER_Y - 300));
+    this.time.delayedCall(350, () => this.confetti.explode(60, GAME_WIDTH * 0.8, PLAYER_Y - 300));
+    this.showCombo('x50!!', '#ffd23f');
+    Sfx.jackpot();
+  }
+
+  private screenFlash(color: number, alpha: number): void {
+    this.tweens.killTweensOf(this.flash);
+    this.flash.setFillStyle(color).setAlpha(alpha);
+    this.tweens.add({ targets: this.flash, alpha: 0, duration: 380, ease: 'Quad.Out' });
   }
 
   private gateFeedback(row: GateRow, side: number, delta: number, before: number): void {
@@ -696,7 +828,7 @@ export class RunScene extends Phaser.Scene {
     this.burst.setParticleTint(color);
     this.burst.explode(good ? 26 : 16, px, py);
 
-    const text = good ? `+${delta}` : `${delta}`;
+    const text = good ? `+${fmt(delta)}` : fmt(delta);
     this.floater(this.cx, PLAYER_Y - this.crowdRadius() * FLATTEN - 120, text, good ? '#2ee59d' : '#ff4f7b', good && delta >= before ? 60 : 46);
 
     if (good) {
@@ -865,12 +997,12 @@ export class RunScene extends Phaser.Scene {
     this.multiplier = step.mult;
     this.nextStep++;
     this.tweens.add({ targets: step.band, alpha: 1, duration: 100, yoyo: true });
-    this.flashText(`x${step.mult}`, 0.9 + this.nextStep * 0.05);
+    this.flashText(`x${fmtMult(step.mult)}`, 0.9 + Math.min(0.5, this.nextStep * 0.04));
     Sfx.ladderStep(this.nextStep);
     this.burst.setParticleTint(step.band.fillColor);
     this.burst.explode(14, this.cx, PLAYER_Y - 30);
     this.cameras.main.shake(60, 0.002 + this.nextStep * 0.0006);
-    this.floater(this.cx + 90, PLAYER_Y - 60, `-${step.cost}`, '#ffffff', 34);
+    this.floater(this.cx + 90, PLAYER_Y - 60, `-${fmt(step.cost)}`, '#ffffff', 34);
 
     if (this.count <= 0 || this.nextStep >= this.steps.length) this.finishLadder();
   }
@@ -881,13 +1013,15 @@ export class RunScene extends Phaser.Scene {
     this.freezeMs = 120;
     this.cameras.main.shake(220, 0.008);
     this.zoomPunch(1.1, 140);
-    this.flashText(`x${this.multiplier}!`, 1.3);
+    this.flashText(`x${fmtMult(this.multiplier)}!`, 1.3);
     Sfx.fanfare(this.multiplier);
     this.confetti.explode(60 + this.multiplier * 10, GAME_WIDTH / 2, PLAYER_Y);
     this.time.delayedCall(250, () => this.confetti.explode(40, GAME_WIDTH * 0.25, PLAYER_Y - 100));
     this.time.delayedCall(450, () => this.confetti.explode(40, GAME_WIDTH * 0.75, PLAYER_Y - 100));
-    const coins = winCoins(this.level.level, this.multiplier, SaveManager.state.upgrades.coins);
-    this.endRun({ count: this.arrived, level: this.level.level, won: true, multiplier: this.multiplier, coins }, 1100);
+    const lvl = this.level.level;
+    const coins = winCoins(lvl, this.multiplier, SaveManager.state.upgrades.coins, this.playerLevel);
+    const xp = winXp(lvl, this.multiplier);
+    this.endRun({ count: this.arrived, level: lvl, won: true, multiplier: this.multiplier, coins, xp, ...this.stats() }, 1100);
   }
 
   private lose(): void {
@@ -902,8 +1036,14 @@ export class RunScene extends Phaser.Scene {
     this.showCombo('OUCH!', '#ff4f7b');
     Sfx.lose();
     const progress = this.distance / this.level.finishY;
-    const coins = lossCoins(this.level.level, progress, SaveManager.state.upgrades.coins);
-    this.endRun({ count: 0, level: this.level.level, won: false, multiplier: 1, coins }, 700);
+    const lvl = this.level.level;
+    const coins = lossCoins(lvl, progress, SaveManager.state.upgrades.coins, this.playerLevel);
+    const xp = lossXp(lvl, progress);
+    this.endRun({ count: 0, level: lvl, won: false, multiplier: 1, coins, xp, ...this.stats() }, 700);
+  }
+
+  private stats(): Pick<RunResult, 'peak' | 'crits' | 'jackpots'> {
+    return { peak: this.peak, crits: this.crits, jackpots: this.jackpots };
   }
 
   // ---------------------------------------------------------------- juice
@@ -925,7 +1065,7 @@ export class RunScene extends Phaser.Scene {
     this.lossClock += dt;
     if (this.lossClock < LOSS_FLUSH_S) return;
     this.lossClock = 0;
-    this.floater(this.cx, PLAYER_Y - this.crowdRadius() * FLATTEN - 120, `-${this.pendingLoss}`, '#ff4f7b', 38);
+    this.floater(this.cx, PLAYER_Y - this.crowdRadius() * FLATTEN - 120, `-${fmt(this.pendingLoss)}`, '#ff4f7b', 38);
     this.pendingLoss = 0;
   }
 
@@ -958,7 +1098,7 @@ export class RunScene extends Phaser.Scene {
 
   private flashText(text: string, scale: number): void {
     this.tweens.killTweensOf(this.bigText);
-    this.bigText.setText(text).setVisible(true).setAlpha(1).setScale(scale * 0.4);
+    this.bigText.setText(text).setColor(COLORS.accent).setVisible(true).setAlpha(1).setScale(scale * 0.4);
     this.tweens.add({ targets: this.bigText, scale, duration: 160, ease: 'Back.Out' });
     this.tweens.add({ targets: this.bigText, alpha: 0, delay: 500, duration: 250 });
   }

@@ -85,6 +85,32 @@ class SfxImpl {
     [1, 1.5, 2].forEach((m, i) => this.tone({ freq: base * m, dur: 0.09, type: 'sine', vol: 0.18, at: 0.12 + i * 0.04 }));
   }
 
+  /** Gate crit: a bright metallic ring with a rising sparkle. `power` 0..1. */
+  crit(power: number): void {
+    if (!this.ready('crit')) return;
+    const base = 990 + power * 330;
+    this.noiseBurst(0.12, 3000, 0.2, 6000);
+    [1, 1.26, 1.5, 2, 2.52].forEach((m, i) => this.tone({ freq: base * m, dur: 0.1, type: 'square', vol: 0.09, at: i * 0.035 }));
+    this.tone({ freq: base * 2, dur: 0.45, type: 'sine', vol: 0.18, at: 0.18 });
+  }
+
+  /** JACKPOT: slot-machine arpeggio, then a long shimmering chord. */
+  jackpot(): void {
+    if (!this.ready('jackpot')) return;
+    const notes = [523, 659, 784, 1047, 784, 1047, 1319, 1568, 2093];
+    notes.forEach((f, i) => this.tone({ freq: f, dur: 0.09, type: 'square', vol: 0.1, at: i * 0.055 }));
+    const end = notes.length * 0.055;
+    [1047, 1319, 1568, 2093].forEach((f) => this.tone({ freq: f, dur: 1.1, type: 'triangle', vol: 0.12, at: end }));
+    this.noiseBurst(0.5, 4000, 0.15, 9000);
+  }
+
+  /** Player level up on the result screen. */
+  levelUp(): void {
+    if (!this.ready('levelup')) return;
+    [392, 523, 659, 784, 1047].forEach((f, i) => this.tone({ freq: f, dur: 0.14, type: 'triangle', vol: 0.25, at: i * 0.07 }));
+    this.tone({ freq: 1568, dur: 0.6, type: 'sine', vol: 0.15, at: 0.38 });
+  }
+
   /** A runner hit by a saw. Throttled, so a big hit is a crunch, not a wall. */
   pop(): void {
     if (!this.ready('pop')) return;

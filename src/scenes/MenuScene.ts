@@ -2,7 +2,8 @@ import Phaser from 'phaser';
 import { COLORS, GAME_HEIGHT, GAME_WIDTH, SCENES } from '../config';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
-import { SKINS, UPGRADES, skinById, upgradeCost } from '../meta/economy';
+import { playerLevelOf, SKINS, UPGRADES, skinById, upgradeCost } from '../meta/economy';
+import { fmt } from '../util/format';
 import { makeButton } from '../ui/Button';
 import { makeCoinCounter } from '../ui/CoinCounter';
 
@@ -14,7 +15,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   create(): void {
-    const { level, bestScore, coins } = SaveManager.state;
+    const { level, bestScore, coins, xp } = SaveManager.state;
     const cx = GAME_WIDTH / 2;
 
     this.add
@@ -29,7 +30,7 @@ export class MenuScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.add
-      .text(cx, 440, `Level ${level}   ·   Best ${bestScore}`, {
+      .text(cx, 440, `Level ${level}   ·   Best ${fmt(bestScore)}`, {
         fontFamily: 'Arial, sans-serif',
         fontSize: '24px',
         color: COLORS.accent,
@@ -37,6 +38,14 @@ export class MenuScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     makeCoinCounter(this, GAME_WIDTH - 16, 50, coins);
+
+    // Player level badge + XP bar, top left.
+    const pl = playerLevelOf(xp);
+    this.add.circle(52, 50, 30, 0x7a5cff).setStrokeStyle(4, 0x7ef0ff);
+    this.add.text(52, 50, String(pl.level), { fontFamily: 'Arial Black, Arial, sans-serif', fontSize: '26px', color: '#ffffff' }).setOrigin(0.5);
+    this.add.rectangle(92, 50, 140, 12, 0xffffff, 0.15).setOrigin(0, 0.5);
+    this.add.rectangle(92, 50, (140 * pl.into) / pl.need, 12, 0x7ef0ff).setOrigin(0, 0.5);
+    this.add.text(92, 72, 'PLAYER LV', { fontFamily: 'Arial, sans-serif', fontSize: '14px', color: '#c9b8ff' }).setOrigin(0, 0.5);
 
     // A little crowd in the equipped skin, so a new skin shows up right away.
     const tint = skinById(SaveManager.state.skin).color;
@@ -65,7 +74,9 @@ export class MenuScene extends Phaser.Scene {
 
   private canBuySomething(): boolean {
     const s = SaveManager.state;
+    const pl = playerLevelOf(s.xp).level;
     const upgrade = Object.values(UPGRADES).some((u) => {
+      if (u.unlockAt > pl) return false;
       const cost = upgradeCost(u.id, s.upgrades[u.id]);
       return cost !== null && cost <= s.coins;
     });
