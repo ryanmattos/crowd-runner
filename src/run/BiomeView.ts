@@ -23,10 +23,16 @@ export class BiomeView {
     const roadW = right - left;
     scene.cameras.main.setBackgroundColor(biome.bg);
     scene.add.rectangle(width / 2, height / 2, roadW, height, biome.road);
-    scene.add.rectangle(left, height / 2, 6, height, biome.edge).setDepth(2);
-    scene.add.rectangle(right, height / 2, 6, height, biome.edge).setDepth(2);
+    // Road shading: darker toward the shoulders so the middle reads as lit.
+    scene.add.image(width / 2, height / 2, 'glow').setTint(biome.edge).setAlpha(0.12).setDisplaySize(roadW * 1.3, height * 1.2).setBlendMode(Phaser.BlendModes.ADD);
+    // Neon tubes along both road edges, breathing slowly.
+    for (const x of [left, right]) {
+      const tube = scene.add.image(x, height / 2, 'neon_edge').setTint(biome.edge).setDisplaySize(34, height).setBlendMode(Phaser.BlendModes.ADD).setDepth(2);
+      scene.tweens.add({ targets: tube, alpha: 0.55, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+      scene.add.rectangle(x, height / 2, 4, height, 0xffffff, 0.85).setDepth(2);
+    }
     for (let y = 0; y < height + 120; y += 120) {
-      this.stripes.push(scene.add.rectangle(width / 2, y, 8, 60, biome.stripe, 0.15).setData('base', y));
+      this.stripes.push(scene.add.rectangle(width / 2, y, 8, 60, biome.stripe, 0.22).setData('base', y));
     }
 
     // Decorations on both shoulders, staggered so the sides don't mirror.
