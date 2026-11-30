@@ -125,6 +125,18 @@ const MAX_VISIBLE = 150;
 const SPACING = 9;
 const FLATTEN = 0.6; // squash y for the fake top-down perspective
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+/**
+ * Crowd inertia. Steering fast makes the runners lag and pile up on the side
+ * they came from (drag right -> they bunch up on the left), then spring back.
+ * A squeezed crowd is narrower, so a fast swipe lets it slip past a central
+ * hole that the full formation can't clear. Hazards test the squeezed spots.
+ */
+const LEAN_MAX = 0.58; // most the crowd can squeeze (0.58 -> 42% of its width)
+const LEAN_FULL_SPEED = 1100; // finger px/s that gives the full squeeze
+const LEAN_HOLD_S = 0.4; // how long the squeeze lingers after the swipe (time constant)
+const LEAN_OMEGA = 14; // spring stiffness (rad/s)
+const LEAN_DAMP = 0.45; // under 1 so the crowd wobbles past the middle once on the way back
+const LEAN_DEPTH = 0.55; // a squeezed crowd gets this much deeper, front to back
 const GHOSTS = 40;
 const STEP_H = 120;
 const LADDER_GAP = 60;
@@ -298,6 +310,16 @@ export class RunScene extends Phaser.Scene {
   private crowdX = GAME_WIDTH / 2;
   private targetX = GAME_WIDTH / 2;
   private cx = GAME_WIDTH / 2;
+  /** Signed squeeze: < 0 piled on the left, > 0 piled on the right. */
+  private lean = 0;
+  private leanVel = 0;
+  /** Squeeze the last swipe asked for; it fades over LEAN_HOLD_S. */
+  private leanCharge = 0;
+  /** Finger travel since the last frame, and its smoothed speed. */
+  private dragDx = 0;
+  private dragV = 0;
+  private lastPointerX = 0;
+  private easeRates = new Float32Array(9);
   private distance = 0;
   private elapsed = 0;
   private phase: Phase = 'run';
@@ -446,6 +468,7 @@ export class RunScene extends Phaser.Scene {
     this.crits = 0;
     this.jackpots = 0;
     this.crowdX = this.targetX = this.cx = GAME_WIDTH / 2;
+    this.lean = this.leanVel = this.leanCharge = this.dragDx = this.dragV = 0;
     this.distance = 0;
     this.elapsed = 0;
     this.phase = 'run';
@@ -543,8 +566,17 @@ export class RunScene extends Phaser.Scene {
     const steer = (p: Phaser.Input.Pointer) => {
       this.targetX = Phaser.Math.Clamp(p.x, ROAD_LEFT + 30, ROAD_RIGHT - 30);
     };
-    this.input.on('pointermove', (p: Phaser.Input.Pointer) => p.isDown && steer(p));
-    this.input.on('pointerdown', steer);
+    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      if (!p.isDown) return;
+      this.dragBy(p.x - this.lastPointerX);
+      this.lastPointerX = p.x;
+      steer(p);
+    });
+    // A new touch jumps the target but isn't a swipe, so it doesn't squeeze.
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      this.lastPointerX = p.x;
+      steer(p);
+    });
 
     this.layoutCrowd();
     for (let i = 0; i < MAX_VISIBLE; i++) {
@@ -1033,6 +1065,54 @@ export class RunScene extends Phaser.Scene {
     return SPACING * Math.sqrt(this.visibleCount());
   }
 
+  /** Middle of the squeezed crowd (cx is the middle of the round formation). */
+  private crowdMidX(): number {
+    return this.cx + Math.sign(this.lean) * this.crowdRadius() * Math.abs(this.lean);
+  }
+
+  /** Half the squeezed crowd's width. */
+  private crowdHalfW(): number {
+    return this.crowdRadius() * (1 - Math.abs(this.lean));
+  }
+
+  /** How far the squeezed crowd reaches behind PLAYER_Y (and in front of it). */
+  private crowdDepth(): number {
+    return this.crowdRadius() * FLATTEN * (1 + LEAN_DEPTH * Math.abs(this.lean));
+  }
+
+  /** Finger moved dx px sideways while dragging. */
+  dragBy(dx: number): void {
+    this.dragDx += dx;
+  }
+
+  /**
+   * Spring the squeeze toward what the swipe asks for. The runners trail the
+   * swipe, so a fast drag to the right piles them on the left. A swipe charges
+   * the squeeze at once and it fades over LEAN_HOLD_S, so a quick flick is
+   * enough to slip past a hole.
+   */
+  private updateLean(dt: number): void {
+    if (dt <= 0) return;
+    const steering = this.phase === 'run' || this.phase === 'ladder';
+    // Touch events don't land on every frame, so smooth the finger's speed.
+    const v = steering ? this.dragDx / dt : 0;
+    this.dragDx = 0;
+    this.dragV += (v - this.dragV) * (1 - Math.exp(-dt / 0.05));
+    const push = Phaser.Math.Clamp(-this.dragV / LEAN_FULL_SPEED, -1, 1) * LEAN_MAX;
+    this.leanCharge *= Math.exp(-dt / LEAN_HOLD_S);
+    // A harder swipe takes over; one the other way must be firm, not finger jitter.
+    const reverse = push * this.leanCharge < 0;
+    if (reverse ? Math.abs(push) > 0.2 : Math.abs(push) > Math.abs(this.leanCharge)) this.leanCharge = push;
+    const want = steering ? this.leanCharge : 0;
+    // Semi-implicit Euler, in two halves so a 50 ms hitch stays stable.
+    const h = dt / 2;
+    for (let n = 0; n < 2; n++) {
+      this.leanVel += (LEAN_OMEGA * LEAN_OMEGA * (want - this.lean) - 2 * LEAN_DAMP * LEAN_OMEGA * this.leanVel) * h;
+      this.lean += this.leanVel * h;
+    }
+    this.lean = Phaser.Math.Clamp(this.lean, -LEAN_MAX, LEAN_MAX);
+  }
+
   /** Sunflower (golden-angle) slots keep any crowd size compact and round. */
   private layoutCrowd(): void {
     const visible = this.visibleCount();
@@ -1286,35 +1366,47 @@ export class RunScene extends Phaser.Scene {
   }
 
   private updateCrowd(time: number, dt: number): void {
+    this.updateLean(dt);
     const rad = this.crowdRadius();
-    const half = Math.min(ROAD_W / 2 - 20, rad);
-    this.cx = Phaser.Math.Clamp(this.crowdX, ROAD_LEFT + half, ROAD_RIGHT - half);
-    const k = 1 - Math.exp(-14 * dt);
+    // Squeeze: every slot slides toward the trailing edge, which stays put, so
+    // the leading side moves most. The crowd gets narrower and a bit deeper.
+    const squeeze = Math.abs(this.lean);
+    const keep = 1 - squeeze;
+    const shift = Math.sign(this.lean) * rad * squeeze;
+    const deep = 1 + LEAN_DEPTH * squeeze;
+    // Walls hold the squeezed crowd, not the round one, so it can hug a wall.
+    const half = Math.min(ROAD_W / 2 - 20, rad * keep);
+    this.cx = Phaser.Math.Clamp(this.crowdX, ROAD_LEFT + half - shift, ROAD_RIGHT - half - shift);
     const visible = this.visibleCount();
     const giant = this.power === 'giant' ? 1.7 : 1;
+    // Each runner reacts a little differently, so the pile looks loose.
+    const ks = this.easeRates;
+    for (let j = 0; j < ks.length; j++) ks[j] = 1 - Math.exp(-(11 + j) * dt);
     for (let i = 0; i < visible; i++) {
-      this.curX[i] += (this.tgtX[i] - this.curX[i]) * k;
-      this.curY[i] += (this.tgtY[i] - this.curY[i]) * k;
+      const k = ks[(i * 7) % ks.length];
+      this.curX[i] += (this.tgtX[i] * keep + shift - this.curX[i]) * k;
+      this.curY[i] += (this.tgtY[i] * deep - this.curY[i]) * k;
       const bob = this.phase === 'run' || this.phase === 'ladder' ? Math.sin(time / 90 + i) * 2 : 0;
       this.runners[i].setPosition(this.cx + this.curX[i], PLAYER_Y + this.curY[i] + bob).setScale(giant);
     }
-    this.counterText.setPosition(this.cx, PLAYER_Y - rad * FLATTEN - 44);
+    const mid = this.cx + shift;
+    this.counterText.setPosition(mid, PLAYER_Y - rad * FLATTEN * deep - 44);
     const gs = (rad * 2 + 90) * (this.power === 'giant' ? 1.5 : 1);
     this.crowdGlow
       .setVisible(visible > 0)
-      .setPosition(this.cx, PLAYER_Y + 6)
-      .setDisplaySize(gs, gs * FLATTEN)
+      .setPosition(mid, PLAYER_Y + 6)
+      .setDisplaySize(gs * (1 - squeeze * 0.7), gs * FLATTEN * (1 + squeeze * 0.3))
       .setAlpha(0.42 + Math.sin(time / 160) * 0.08);
     const moving = (this.phase === 'run' || this.phase === 'ladder') && visible > 0;
     this.dust.emitting = moving;
     if (this.trail) {
       this.trail.emitting = moving;
-      this.trail.setPosition(this.cx + Phaser.Math.Between(-1, 1) * rad * 0.6, PLAYER_Y + rad * FLATTEN);
+      this.trail.setPosition(mid + Phaser.Math.Between(-1, 1) * rad * keep * 0.6, PLAYER_Y + rad * FLATTEN * deep);
     }
     if (moving) {
-      const backY = PLAYER_Y + rad * FLATTEN + 8;
-      this.dust.setPosition(this.cx, backY);
-      this.dustZone.setTo(-rad * 0.8, 0, rad * 1.6, 4);
+      const backY = PLAYER_Y + rad * FLATTEN * deep + 8;
+      this.dust.setPosition(mid, backY);
+      this.dustZone.setTo(-rad * keep * 0.8, 0, rad * keep * 1.6, 4);
     }
   }
 
@@ -1440,7 +1532,7 @@ export class RunScene extends Phaser.Scene {
     const visibleBefore = this.visibleCount();
     if (visibleBefore === 0) return;
     const countBefore = this.count;
-    const band = this.crowdRadius() * FLATTEN + 16;
+    const band = this.crowdDepth() + 16;
     let hit = false;
 
     for (const saw of this.saws) {
@@ -1553,7 +1645,7 @@ export class RunScene extends Phaser.Scene {
   private checkBiomeHazards(): void {
     if (this.visibleCount() === 0) return;
     const countBefore = this.count;
-    const band = this.crowdRadius() * FLATTEN + 16;
+    const band = this.crowdDepth() + 16;
     let hit = false;
     const sweep = (src: object, test: (x: number, y: number) => boolean, how: KillHow) => {
       for (let i = this.visibleCount() - 1; i >= 0; i--) {
@@ -1612,7 +1704,7 @@ export class RunScene extends Phaser.Scene {
         c.done = true;
         continue;
       }
-      if (Math.abs(cy - PLAYER_Y) < band && Math.abs(c.def.x - this.cx) < this.crowdRadius() + 18) {
+      if (Math.abs(cy - PLAYER_Y) < band && Math.abs(c.def.x - this.crowdMidX()) < this.crowdHalfW() + 18) {
         c.done = true;
         this.coinsPicked++;
         this.tweens.add({ targets: c.sprite, y: '-=60', alpha: 0, scale: 1.6, duration: 260 });
@@ -1638,7 +1730,7 @@ export class RunScene extends Phaser.Scene {
       const ey = this.screenY(e.def.y);
       const eRad = this.enemyRadius(e);
       if (ey + eRad * FLATTEN + 8 < crowdFront) continue;
-      if (Math.abs(e.x - this.cx) < this.crowdRadius() + eRad + 12) {
+      if (Math.abs(e.x - this.crowdMidX()) < this.crowdHalfW() + eRad + 12) {
         this.phase = 'battle';
         this.battle = e;
         this.battleClock = 0;
@@ -1775,7 +1867,7 @@ export class RunScene extends Phaser.Scene {
   // ---------------------------------------------------------------- power-ups
 
   private checkPowers(): void {
-    const band = this.crowdRadius() * FLATTEN + 16;
+    const band = this.crowdDepth() + 16;
     for (const p of this.powers) {
       if (p.done) continue;
       const py = this.screenY(p.def.y);
@@ -1783,7 +1875,7 @@ export class RunScene extends Phaser.Scene {
         p.done = true;
         continue;
       }
-      if (Math.abs(py - PLAYER_Y) < band && Math.abs(p.def.x - this.cx) < this.crowdRadius() + 26) {
+      if (Math.abs(py - PLAYER_Y) < band && Math.abs(p.def.x - this.crowdMidX()) < this.crowdHalfW() + 26) {
         p.done = true;
         const halo = p.sprite.getData('halo') as Phaser.GameObjects.Image;
         this.tweens.killTweensOf([p.sprite, halo]);
@@ -1904,7 +1996,7 @@ export class RunScene extends Phaser.Scene {
         c.done = true;
         continue;
       }
-      if (Math.abs(cy - PLAYER_Y) < band && Math.abs(c.def.x - this.cx) < this.crowdRadius() + 30) {
+      if (Math.abs(cy - PLAYER_Y) < band && Math.abs(c.def.x - this.crowdMidX()) < this.crowdHalfW() + 30) {
         c.done = true;
         this.tweens.killTweensOf([c.sprite, c.halo]);
         this.tweens.add({ targets: [c.sprite, c.halo, c.tag], scale: '*=2.2', alpha: 0, duration: 240 });
