@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { Sfx } from '../audio/Sfx';
 
 /** Rounded, tappable text button with a press bounce. */
 export function makeButton(
@@ -21,6 +22,7 @@ export function makeButton(
   c.setSize(width, h);
   c.setInteractive({ useHandCursor: true });
   c.on('pointerdown', () => {
+    Sfx.tap();
     scene.tweens.add({ targets: c, scale: 0.92, duration: 60, yoyo: true, onComplete: onTap });
   });
   return c;

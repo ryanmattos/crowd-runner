@@ -68,6 +68,10 @@ export class BootScene extends Phaser.Scene {
     g.clear().fillStyle(0xffffff).fillCircle(6, 6, 6);
     g.generateTexture('dot', 12, 12);
 
+    // Confetti scrap.
+    g.clear().fillStyle(0xffffff).fillRect(0, 0, 10, 6);
+    g.generateTexture('confetti', 10, 6);
+
     g.destroy();
   }
 }

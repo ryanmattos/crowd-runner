@@ -31,6 +31,7 @@ src/
   ui/CoinCounter.ts       coin pill
   ui/Button.ts            tappable button
   util/rng.ts             seeded PRNG for level generation
+  audio/Sfx.ts            synthesized sound effects (Web Audio, no audio files)
 ```
 
 ## Playables rules this base follows
@@ -83,3 +84,19 @@ through 50 levels buying the cheapest upgrade, to check upgrade pacing.
 In a dev build `window.__run` is the running `RunScene`, for playtest scripts.
 
 In a dev build you can test pause from the console: `__platform.setPaused(true)`.
+
+## Juice
+
+- **Sound:** every effect is synthesized in `audio/Sfx.ts` with Web Audio on
+  Phaser's own context, routed through Phaser's master mute node. So the SDK's
+  `isAudioEnabled` / `onAudioEnabledChange` silence it, an SDK pause drops its
+  gain to 0, and nothing new plays while paused. There is no in-game mute
+  button. Repeating sounds (saw pops, falls, battle ticks, coin ticks) are
+  throttled. In a dev build `window.__sfx` exposes it for testing.
+- **Run:** gate bursts and floating `+N`/`-N`, a streak word for good gates in
+  a row (NICE → UNSTOPPABLE), milestone celebrations at 50/100/250/…, saw
+  sparks, dust behind the crowd, red edge flash on damage, zoom-in during
+  fights, hit-stop + "CRUSHED!" when a fight is won, a rising note per ladder
+  step and a confetti fanfare at the top.
+- **Result:** title pop, coins count up with ticks and a coin shower, confetti
+  on a win and again when the x3 reward is granted.
