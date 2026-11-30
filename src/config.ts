@@ -25,4 +25,5 @@ export const SCENES = {
 export const REWARD_IDS = {
   resultMultiplier: 'result_multiplier',
   shopSkin: 'shop_skin',
+  shopChest: 'shop_chest',
 } as const;

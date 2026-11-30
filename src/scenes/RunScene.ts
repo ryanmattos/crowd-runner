@@ -37,6 +37,7 @@ import {
   rollMystery,
   skinById,
   startCrowd,
+  type SkinDef,
   winCoins,
   winXp,
 } from '../meta/economy';
@@ -231,6 +232,8 @@ export class RunScene extends Phaser.Scene {
   private elapsed = 0;
   private phase: Phase = 'run';
   private crowdColor: number = COLORS.crowd;
+  private skin: SkinDef = skinById('classic');
+  private trail: Phaser.GameObjects.Particles.ParticleEmitter | null = null;
 
   // Crowd: pooled sprites; each one eases from its current offset to its slot.
   private runners: Phaser.GameObjects.Image[] = [];
@@ -320,12 +323,13 @@ export class RunScene extends Phaser.Scene {
 
   create(): void {
     const save = SaveManager.state;
-    this.crowdColor = skinById(save.skin).color;
+    this.skin = skinById(save.skin);
+    this.crowdColor = this.skin.color;
     this.playerLevel = playerLevelOf(save.xp).level;
     this.critLvl = save.upgrades.critChance;
     this.critPowLvl = save.upgrades.critPower;
-    this.luckLvl = save.upgrades.luck;
-    this.count = startCrowd(save.upgrades.start, this.playerLevel, START_COUNT);
+    this.luckLvl = save.upgrades.luck + (this.skin.ability.luck ?? 0);
+    this.count = Math.round(startCrowd(save.upgrades.start, this.playerLevel, START_COUNT) * (this.skin.ability.start ?? 1));
     this.peak = this.count;
     this.crits = 0;
     this.jackpots = 0;
@@ -402,6 +406,12 @@ export class RunScene extends Phaser.Scene {
 
     this.introBanner();
     if (this.level.event === 'frenzy') this.speedLines();
+    // Skins that start with a power-up get it once the intro banner clears.
+    const startPower = this.skin.ability.power;
+    if (startPower) {
+      const pick: PowerType = startPower === 'random' ? Phaser.Utils.Array.GetRandom(['shield', 'clone', 'flame', 'giant'] as PowerType[]) : startPower;
+      this.time.delayedCall(1200, () => this.phase === 'run' && this.activatePower(pick));
+    }
 
     const steer = (p: Phaser.Input.Pointer) => {
       this.targetX = Phaser.Math.Clamp(p.x, ROAD_LEFT + 30, ROAD_RIGHT - 30);
@@ -682,7 +692,7 @@ export class RunScene extends Phaser.Scene {
       const stayers: Phaser.GameObjects.Image[] = [];
       for (let k = 0; k < STAYERS_PER_STEP; k++) {
         const sx = GAME_WIDTH / 2 + (k - (STAYERS_PER_STEP - 1) / 2) * ((w - 60) / STAYERS_PER_STEP);
-        const img = this.add.image(sx, 0, 'runner').setTint(this.crowdColor).setVisible(false).setDepth(4);
+        const img = this.add.image(sx, 0, this.skin.shape).setTint(this.crowdColor).setVisible(false).setDepth(4);
         stayers.push(this.scroll(img, mid - 30));
       }
       this.steps.push({ trackY, mult: step.mult, cost: step.cost, stayers, band });
@@ -691,13 +701,30 @@ export class RunScene extends Phaser.Scene {
 
   private buildCrowd(): void {
     for (let i = 0; i < MAX_VISIBLE; i++) {
-      this.runners.push(this.add.image(0, 0, 'runner').setTint(this.crowdColor).setVisible(false).setDepth(6));
+      this.runners.push(this.add.image(0, 0, this.skin.shape).setTint(this.crowdColor).setVisible(false).setDepth(6));
+    }
+    if (this.skin.shape === 'runner_ghost') this.runners.forEach((r) => r.setAlpha(0.8));
+    // Epic and legendary skins leave a glowing trail.
+    this.trail = null;
+    if (this.skin.trail) {
+      this.trail = this.add
+        .particles(0, 0, 'dot', {
+          speedY: { min: 120, max: 220 },
+          speedX: { min: -20, max: 20 },
+          scale: { start: 0.9, end: 0 },
+          alpha: { start: 0.6, end: 0 },
+          lifespan: 600,
+          frequency: 25,
+          tint: this.skin.trail,
+          blendMode: 'ADD',
+        })
+        .setDepth(5);
     }
   }
 
   private buildEffects(): void {
     for (let i = 0; i < GHOSTS; i++) {
-      this.ghosts.push(this.add.image(0, 0, 'runner').setVisible(false).setDepth(7));
+      this.ghosts.push(this.add.image(0, 0, this.skin.shape).setVisible(false).setDepth(7));
     }
     const pop = (tint: number) =>
       this.add
@@ -1053,6 +1080,10 @@ export class RunScene extends Phaser.Scene {
     this.counterText.setPosition(this.cx, PLAYER_Y - rad * FLATTEN - 44);
     const moving = (this.phase === 'run' || this.phase === 'ladder') && visible > 0;
     this.dust.emitting = moving;
+    if (this.trail) {
+      this.trail.emitting = moving;
+      this.trail.setPosition(this.cx + Phaser.Math.Between(-1, 1) * rad * 0.6, PLAYER_Y + rad * FLATTEN);
+    }
     if (moving) {
       const backY = PLAYER_Y + rad * FLATTEN + 8;
       this.dust.setPosition(this.cx, backY);
@@ -1074,7 +1105,7 @@ export class RunScene extends Phaser.Scene {
       let after = applyGate(this.count, gate);
       let crit = 0;
       if (after > before && this.power === 'clone') after += after - before;
-      if (after > before && Math.random() < critChance(this.critLvl)) {
+      if (after > before && Math.random() < critChance(this.critLvl) + (this.skin.ability.crit ?? 0)) {
         crit = critPower(this.critPowLvl);
         after = Math.round(before + (after - before) * crit);
         this.crits++;
@@ -1206,6 +1237,8 @@ export class RunScene extends Phaser.Scene {
         const x = this.cx + this.curX[i];
         const y = PLAYER_Y + this.curY[i];
         if (x > hole.x + 4 && x < hole.x + hole.w - 4 && y > top + 6 && y < bottom - 6) {
+          // GHOST skin: part of the crowd floats over.
+          if (((i * 0.618) % 1) < (this.skin.ability.holeSafe ?? 0)) continue;
           if (this.killRunner(i, hole.kind === 'lava' ? 'burn' : 'fall')) hit = true;
           if (this.count <= 0) break;
         }
@@ -1429,6 +1462,7 @@ export class RunScene extends Phaser.Scene {
         this.cameras.main.shake(160, 0.008);
         Sfx.battleWin();
         this.showCombo(e.def.type === 'brute' ? 'SMASHED!' : 'CRUSHED!');
+        this.convertFoes(e);
       }
     }
   }
@@ -1535,6 +1569,15 @@ export class RunScene extends Phaser.Scene {
     if (b && !b.done && this.phase === 'boss') {
       b.hp = Math.max(0, b.hp - Math.max(1, Math.round(b.def.hp * 0.3 * dt)));
     }
+  }
+
+  /** ZOMBIE skin: part of a beaten enemy group joins the crowd. */
+  private convertFoes(e: Enemy): void {
+    const share = this.skin.ability.convert;
+    if (!share) return;
+    const joined = Math.max(1, Math.round(e.def.count * share));
+    this.changeCount(this.count + joined);
+    this.floater(this.cx, PLAYER_Y - this.crowdRadius() * FLATTEN - 150, `+${fmt(joined)} JOINED`, '#7dff3a', 34);
   }
 
   // ---------------------------------------------------------------- shooters
@@ -1739,8 +1782,8 @@ export class RunScene extends Phaser.Scene {
     this.time.delayedCall(250, () => this.confetti.explode(40, GAME_WIDTH * 0.25, PLAYER_Y - 100));
     this.time.delayedCall(450, () => this.confetti.explode(40, GAME_WIDTH * 0.75, PLAYER_Y - 100));
     const lvl = this.level.level;
-    const coins = winCoins(lvl, this.multiplier, SaveManager.state.upgrades.coins, this.playerLevel) + this.roadCoinTotal() + this.chest;
-    const xp = winXp(lvl, this.multiplier);
+    const coins = this.skinCoins(winCoins(lvl, this.multiplier, SaveManager.state.upgrades.coins, this.playerLevel) + this.roadCoinTotal() + this.chest);
+    const xp = Math.round(winXp(lvl, this.multiplier) * (this.skin.ability.xp ?? 1));
     this.endRun({ count: this.arrived, level: lvl, won: true, multiplier: this.multiplier, coins, xp, ...this.stats() }, 1100);
   }
 
@@ -1757,13 +1800,18 @@ export class RunScene extends Phaser.Scene {
     Sfx.lose();
     const progress = this.distance / this.level.finishY;
     const lvl = this.level.level;
-    const coins = lossCoins(lvl, progress, SaveManager.state.upgrades.coins, this.playerLevel) + this.roadCoinTotal() + this.chest;
-    const xp = lossXp(lvl, progress);
+    const coins = this.skinCoins(lossCoins(lvl, progress, SaveManager.state.upgrades.coins, this.playerLevel) + this.roadCoinTotal() + this.chest);
+    const xp = Math.round(lossXp(lvl, progress) * (this.skin.ability.xp ?? 1));
     this.endRun({ count: 0, level: lvl, won: false, multiplier: 1, coins, xp, ...this.stats() }, 700);
   }
 
   private stats(): Pick<RunResult, 'peak' | 'crits' | 'jackpots' | 'roadCoins' | 'chest'> {
     return { peak: this.peak, crits: this.crits, jackpots: this.jackpots, roadCoins: this.roadCoinTotal(), chest: this.chest };
+  }
+
+  /** GOLD skin bonus on everything the run paid. */
+  private skinCoins(n: number): number {
+    return Math.round(n * (this.skin.ability.coins ?? 1));
   }
 
   /** GOLD RUSH coins picked up, with the coin perk applied. */

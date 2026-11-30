@@ -39,6 +39,24 @@ export class BootScene extends Phaser.Scene {
     g.clear().fillStyle(0xffffff).fillCircle(12, 8, 7).fillRoundedRect(4, 14, 16, 18, 6);
     g.generateTexture('runner', 24, 32);
 
+    // Skin shapes: white bodies (tinted at runtime) with dark details.
+    const body = () => g.clear().fillStyle(0xffffff).fillCircle(12, 8, 7).fillRoundedRect(4, 14, 16, 18, 6);
+    body().fillStyle(0x000000, 0.75).fillRect(4, 5, 16, 4).fillStyle(0xff3355).fillRect(18, 4, 6, 2);
+    g.generateTexture('runner_ninja', 24, 32);
+    g.clear().fillStyle(0xffffff).fillRect(5, 2, 14, 12).fillRoundedRect(4, 15, 16, 17, 3).fillRect(11, 0, 2, 3);
+    g.fillStyle(0x000000, 0.7).fillRect(7, 6, 4, 3).fillRect(13, 6, 4, 3).fillStyle(0x5ce1ff).fillCircle(12, 1, 2);
+    g.generateTexture('runner_robot', 24, 32);
+    body().fillRect(0, 15, 6, 4).fillRect(18, 13, 6, 4).fillStyle(0x000000, 0.6).fillCircle(9, 7, 2).fillCircle(15, 8, 1.5).fillRect(8, 22, 8, 2);
+    g.generateTexture('runner_zombie', 24, 32);
+    g.clear().fillStyle(0xffffff).fillCircle(12, 10, 9).fillRect(3, 10, 18, 16);
+    g.fillTriangle(3, 26, 9, 26, 6, 32).fillTriangle(9, 26, 15, 26, 12, 32).fillTriangle(15, 26, 21, 26, 18, 32);
+    g.fillStyle(0x000000, 0.7).fillCircle(9, 10, 2).fillCircle(15, 10, 2);
+    g.generateTexture('runner_ghost', 24, 32);
+    g.clear().fillStyle(0xffffff).fillCircle(12, 12, 7).fillRoundedRect(4, 18, 16, 14, 6);
+    g.fillStyle(0xffd23f).fillRect(5, 3, 14, 4).fillTriangle(5, 3, 8, 3, 5, -2).fillTriangle(10, 3, 14, 3, 12, -2).fillTriangle(16, 3, 19, 3, 19, -2);
+    g.fillRect(5, 0, 2, 4).fillRect(11, 0, 2, 4).fillRect(17, 0, 2, 4);
+    g.generateTexture('runner_king', 24, 32);
+
     // Gate panel.
     g.clear().fillStyle(0xffffff, 0.85).fillRoundedRect(0, 0, 200, 90, 18);
     g.generateTexture('gate', 200, 90);

@@ -145,7 +145,17 @@ left shows which one is active and the time left (it blinks in the last second).
   `levelScale(start) = (start/10)^0.85` scales every absolute amount in the
   level (±N gates, enemies, par, ladder costs) so a bigger start keeps an edge
   without making levels trivial, and the numbers on screen keep growing.
-- Skins: bought with coins, or **SUNSET**, unlocked by watching 3 rewarded ads.
+- **Skins** (`SKINS` in `meta/economy.ts`) have a rarity, a body shape, a
+  passive ability and, from epic up, a particle trail: LIME (+15% start),
+  BUBBLEGUM (+25% XP), SUNSET (starts with CLONE, 3 rewarded ads), NINJA (+10%
+  crit), ROBOT (starts with SHIELD), ZOMBIE (25% of beaten foes join), GHOST
+  (half the crowd floats over holes and lava), CLOVER (+5 LUCK), GOLD (+50%
+  coins), KING (random starting power-up, +20% crowd). Some are coin buys,
+  some are chest only.
+- **Mystery chest** in the SKINS tab, for coins (`chestPrice(level)`) or a
+  rewarded ad: rolls COMMON 55% / RARE 30% / EPIC 12% / LEGENDARY 3%, then an
+  unowned skin of that rarity (equipped right away); if you own them all it pays
+  coins. Opening is a full-screen reveal in the rarity color.
 - Save is v3 (`xp` plus the new perk levels); v1/v2 saves migrate (XP is
   seeded from the level reached) and every field is clamped on load.
 
