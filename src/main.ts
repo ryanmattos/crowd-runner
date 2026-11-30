@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { COLORS, GAME_HEIGHT, GAME_WIDTH } from './config';
+import { Sfx } from './audio/Sfx';
 import { Platform } from './platform/Platform';
 import { BootScene } from './scenes/BootScene';
 import { MenuScene } from './scenes/MenuScene';
@@ -33,6 +34,7 @@ game.events.off(Phaser.Core.Events.VISIBLE, handlers.onVisible, game);
 game.events.once(Phaser.Core.Events.READY, () => {
   game.sound.pauseOnBlur = false;
   game.sound.mute = !Platform.isAudioEnabled();
+  Sfx.init(game);
 });
 
 Platform.onPause(() => {
