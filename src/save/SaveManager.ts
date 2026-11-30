@@ -1,3 +1,4 @@
+import { DEFAULT_SKIN, SKINS, UPGRADES, type UpgradeId } from '../meta/economy';
 import { Platform } from '../platform/Platform';
 
 /**
@@ -7,21 +8,35 @@ import { Platform } from '../platform/Platform';
  * whenever the shape changes. Keep the JSON well under 500 KiB.
  */
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 export interface SaveData {
   version: number;
   coins: number;
   bestScore: number;
   level: number;
+  /** Bought level of each upgrade. */
+  upgrades: Record<UpgradeId, number>;
+  /** Owned skin ids. */
+  skins: string[];
+  /** Equipped skin id. */
+  skin: string;
+  /** Rewarded ads watched so far toward each ad-unlocked skin. */
+  skinAds: Record<string, number>;
 }
 
-const DEFAULTS: SaveData = {
-  version: SAVE_VERSION,
-  coins: 0,
-  bestScore: 0,
-  level: 1,
-};
+function defaults(): SaveData {
+  return {
+    version: SAVE_VERSION,
+    coins: 0,
+    bestScore: 0,
+    level: 1,
+    upgrades: { start: 0, coins: 0 },
+    skins: [DEFAULT_SKIN],
+    skin: DEFAULT_SKIN,
+    skinAds: {},
+  };
+}
 
 type AnySave = Record<string, unknown> & { version?: number };
 
@@ -33,13 +48,45 @@ function migrate(raw: AnySave): SaveData {
   if (from < 1) {
     data.version = 1;
   }
-  // Future: if (from < 2) { ...; data.version = 2; }
+  // v1 -> v2: upgrades and skins. Defaults below fill the new fields.
+  if (from < 2) {
+    data.version = 2;
+  }
+  // Future: if (from < 3) { ...; data.version = 3; }
 
-  return { ...DEFAULTS, ...data, version: SAVE_VERSION } as SaveData;
+  return sanitize({ ...defaults(), ...data, version: SAVE_VERSION } as SaveData);
+}
+
+const num = (v: unknown, min: number, fallback: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.floor(v)) : fallback;
+
+/** Clamps every field to something the game can use, whatever was stored. */
+function sanitize(d: SaveData): SaveData {
+  const known = new Set(SKINS.map((s) => s.id));
+  const up = (d.upgrades ?? {}) as Partial<Record<UpgradeId, unknown>>;
+  const skins = Array.isArray(d.skins) ? d.skins.filter((id) => known.has(id)) : [];
+  if (!skins.includes(DEFAULT_SKIN)) skins.unshift(DEFAULT_SKIN);
+  const skinAds: Record<string, number> = {};
+  if (d.skinAds && typeof d.skinAds === 'object') {
+    for (const [id, n] of Object.entries(d.skinAds)) if (known.has(id)) skinAds[id] = num(n, 0, 0);
+  }
+  return {
+    version: SAVE_VERSION,
+    coins: num(d.coins, 0, 0),
+    bestScore: num(d.bestScore, 0, 0),
+    level: num(d.level, 1, 1),
+    upgrades: {
+      start: Math.min(UPGRADES.start.maxLevel, num(up.start, 0, 0)),
+      coins: Math.min(UPGRADES.coins.maxLevel, num(up.coins, 0, 0)),
+    },
+    skins: [...new Set(skins)],
+    skin: skins.includes(d.skin) ? d.skin : DEFAULT_SKIN,
+    skinAds,
+  };
 }
 
 class SaveManagerImpl {
-  private data: SaveData = { ...DEFAULTS };
+  private data: SaveData = defaults();
   private ready = false;
   private saveChain: Promise<void> = Promise.resolve();
 
@@ -55,7 +102,7 @@ class SaveManagerImpl {
         this.data = migrate(JSON.parse(raw) as AnySave);
       } catch (err) {
         console.warn('[save] corrupt save, starting fresh', err);
-        this.data = { ...DEFAULTS };
+        this.data = defaults();
       }
     }
     this.ready = true;

@@ -1,0 +1,242 @@
+import { createRng } from '../util/rng';
+
+/**
+ * Seeded level generator. Pure data, no Phaser: the same level number always
+ * builds the same run, and the numbers can be checked without a browser.
+ *
+ * Coordinates are in "track space": x is screen x, y is distance ahead of the
+ * crowd at the start (bigger = further away). The scene turns that into
+ * screen space as the world scrolls.
+ */
+
+export type Op = '+' | 'x' | '-' | '÷';
+export interface GateDef {
+  op: Op;
+  value: number;
+}
+
+export interface GateRowDef {
+  kind: 'gates';
+  y: number;
+  left: GateDef;
+  right: GateDef;
+}
+
+/** Spinning blade that slides side to side across the road. */
+export interface SawDef {
+  kind: 'saw';
+  y: number;
+  /** Centre of the swing. */
+  x: number;
+  /** Half the swing width. */
+  amp: number;
+  /** Radians per second. */
+  speed: number;
+  phase: number;
+  radius: number;
+}
+
+/** Gap in the road. Runners that step on it fall. */
+export interface HoleDef {
+  kind: 'hole';
+  y: number;
+  /** Left edge and width in screen x. */
+  x: number;
+  w: number;
+  h: number;
+}
+
+/** Red crowd that cancels out one for one with the player's crowd. */
+export interface EnemyDef {
+  kind: 'enemy';
+  y: number;
+  x: number;
+  count: number;
+}
+
+export type Hazard = SawDef | HoleDef | EnemyDef;
+export type Segment = GateRowDef | Hazard;
+
+export interface LadderStep {
+  mult: number;
+  /** Runners the crowd spends to climb onto this step. */
+  cost: number;
+}
+
+export interface LevelDef {
+  level: number;
+  segments: Segment[];
+  /** Track y of the finish line, where the ladder starts at x1. */
+  finishY: number;
+  ladder: LadderStep[];
+  /** Crowd size a good player should reach the finish with (from START_COUNT). */
+  par: number;
+  /** 0..1.2, see `difficultyOf`. */
+  difficulty: number;
+  /** Every 5th level is a spike; the level after it is a breather. */
+  hard: boolean;
+}
+
+export interface TrackBounds {
+  left: number;
+  right: number;
+}
+
+export const START_COUNT = 10;
+export const SEGMENT_SPACING = 400;
+export const FIRST_SEGMENT_Y = 600;
+export const LADDER_MULTS = [1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+
+export function applyGate(count: number, g: GateDef): number {
+  switch (g.op) {
+    case '+':
+      return count + g.value;
+    case '-':
+      return count - g.value;
+    case 'x':
+      return count * g.value;
+    case '÷':
+      return Math.floor(count / g.value);
+  }
+}
+
+/**
+ * Difficulty curve: a fast-then-slow ramp with a sawtooth on top. Every 5th
+ * level is a spike (bigger enemies, faster saws, fewer free choices) and the
+ * level right after it is a breather, so a player who just struggled gets an
+ * easy win. Returns 0 at level 1, ~0.55 at 10, ~0.8 at 20 and ~0.95 by 35.
+ */
+export function difficultyOf(level: number): { diff: number; hard: boolean } {
+  const ramp = 1 - Math.exp(-(level - 1) / 12);
+  const hard = level >= 5 && level % 5 === 0;
+  const breather = level > 5 && level % 5 === 1;
+  const diff = ramp + (hard ? 0.2 : 0) - (breather ? 0.12 : 0);
+  return { diff: Math.max(0, Math.min(1.2, diff)), hard };
+}
+
+/** Crowd size the gates are tuned to deliver at the finish (before hazards). */
+export function targetCrowd(level: number): number {
+  return Math.round(70 + 14 * Math.min(level, 40) + 4 * Math.max(0, level - 40));
+}
+
+export function generateLevel(level: number, road: TrackBounds): LevelDef {
+  const rng = createRng(level * 9973 + 17);
+  const roadW = road.right - road.left;
+  const mid = (road.left + road.right) / 2;
+  const between = (min: number, max: number) => min + rng() * (max - min);
+  const { diff, hard } = difficultyOf(level);
+
+  const gateRows = 6 + Math.min(4, Math.floor(level / 4));
+  // The gates pull par toward a smooth curve that ends at targetCrowd, plus
+  // headroom for what the hazards will take on the way.
+  const hazardTax = 1 + 0.12 * (gateRows - 1) * (0.6 + diff);
+  const goal = targetCrowd(level) * hazardTax;
+  const want = (row: number) => START_COUNT * Math.pow(goal / START_COUNT, (row + 1) / gateRows);
+
+  /** Good gate that takes `par` to roughly `target`. */
+  const goodGate = (par: number, target: number): GateDef => {
+    const ratio = target / par;
+    // Multipliers feel best, so use them whenever they don't overshoot much.
+    if (ratio >= 2.6 && rng() < 0.7) return { op: 'x', value: 3 };
+    if (ratio >= 1.7 && rng() < 0.75) return { op: 'x', value: 2 };
+    return { op: '+', value: Math.max(4, Math.round((target - par) * between(0.85, 1.15))) };
+  };
+
+  /** Weaker good gate, so a "both good" row is a choice of how good. */
+  const weakerGate = (par: number, best: GateDef): GateDef => {
+    const gain = applyGate(par, best) - par;
+    return { op: '+', value: Math.max(2, Math.round(gain * between(0.35, 0.65))) };
+  };
+
+  const badGate = (par: number): GateDef => {
+    if (par >= 8 && rng() < 0.2 + diff * 0.15) return { op: '÷', value: 2 };
+    const bite = 0.2 + diff * 0.2 + rng() * 0.1;
+    return { op: '-', value: Math.max(3, Math.round(par * bite)) };
+  };
+
+  const segments: Segment[] = [];
+  let y = FIRST_SEGMENT_Y;
+  let par = START_COUNT;
+  let lastEnemy = false;
+  // Enemies swing a level the most, so cap them to keep levels of the same
+  // difficulty close in feel.
+  let enemiesLeft = 1 + Math.round(diff * 2.5);
+
+  for (let i = 0; i < gateRows; i++) {
+    const best = goodGate(par, want(i));
+    const bothGood = rng() < 0.3 - diff * 0.2 - (hard ? 0.1 : 0);
+    const other = bothGood ? weakerGate(par, best) : badGate(par);
+    const goodLeft = rng() < 0.5;
+    const left = goodLeft ? best : other;
+    const right = goodLeft ? other : best;
+    segments.push({ kind: 'gates', y, left, right });
+    par = applyGate(par, best);
+    y += SEGMENT_SPACING;
+
+    // A hazard after every gate row except the last one, which leads into the finish.
+    if (i === gateRows - 1) break;
+    const roll = rng();
+    const enemyChance = (0.2 + diff * 0.2) * (lastEnemy && diff < 0.5 ? 0 : 1);
+    lastEnemy = false;
+    if (i >= 1 && enemiesLeft > 0 && roll < enemyChance) {
+      enemiesLeft--;
+      // Sized from what a good player has by now, so it always bites.
+      const size = Math.max(3, Math.round(par * (0.15 + diff * 0.2 + rng() * 0.08)));
+      segments.push({ kind: 'enemy', y, x: mid + (rng() * 2 - 1) * roadW * 0.125, count: size });
+      par -= size;
+      lastEnemy = true;
+    } else if (roll < enemyChance + (1 - enemyChance) / 2) {
+      const radius = 30 + Math.round(diff * 8);
+      segments.push({
+        kind: 'saw',
+        y,
+        x: mid,
+        amp: roadW / 2 - radius - 10,
+        speed: 1.5 + diff * 1.8 + rng() * 0.4,
+        phase: rng() * Math.PI * 2,
+        radius,
+      });
+      par = Math.round(par * 0.92);
+    } else {
+      // Hole on one side, or in the middle on later levels.
+      const w = Math.round(roadW * (0.34 + diff * 0.12));
+      const where = rng();
+      let x: number;
+      if (diff > 0.3 && where < 0.33) x = mid - w / 2;
+      else if (where < 0.66) x = road.left;
+      else x = road.right - w;
+      segments.push({ kind: 'hole', y, x, w, h: 130 });
+      par = Math.round(par * 0.95);
+    }
+    par = Math.max(1, par);
+    y += SEGMENT_SPACING;
+  }
+
+  const finishY = y;
+  return { level, segments, finishY, ladder: buildLadder(par), par, difficulty: diff, hard };
+}
+
+/**
+ * Step costs grow as you climb. Arriving with `par` runners (perfect gate
+ * choices) reaches about x4; clearing x5 needs 1.3x par.
+ */
+export function buildLadder(par: number): LadderStep[] {
+  const weights = LADDER_MULTS.map((_, i) => 1 + i * 0.3);
+  const sum = weights.reduce((a, b) => a + b, 0);
+  const total = par * 1.3;
+  return LADDER_MULTS.map((mult, i) => ({ mult, cost: Math.max(1, Math.round((total * weights[i]) / sum)) }));
+}
+
+/** Highest multiplier a crowd of `count` reaches, and how many it spends. */
+export function climbLadder(count: number, ladder: LadderStep[]): { mult: number; spent: number; steps: number } {
+  let mult = 1;
+  let spent = 0;
+  let steps = 0;
+  for (const step of ladder) {
+    if (count - spent < step.cost) break;
+    spent += step.cost;
+    mult = step.mult;
+    steps++;
+  }
+  return { mult, spent, steps };
+}

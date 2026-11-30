@@ -18,9 +18,11 @@ export const SCENES = {
   menu: 'Menu',
   run: 'Run',
   result: 'Result',
+  shop: 'Shop',
 } as const;
 
 /** Rewarded ad placement ids (one per reward type). */
 export const REWARD_IDS = {
   resultMultiplier: 'result_multiplier',
+  shopSkin: 'shop_skin',
 } as const;
