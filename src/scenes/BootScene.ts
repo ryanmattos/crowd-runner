@@ -5,11 +5,12 @@ import { applyMute } from '../audio/mute';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
 import { fitView } from '../ui/view';
+import { makeCharacterTextures } from '../ui/characters';
 import { makeFxTextures, shade } from '../ui/fxTextures';
 
 /**
  * Shows the loading screen, tells the SDK the first frame is up, builds the
- * placeholder textures, loads the save and then hands over to the menu.
+ * textures, loads the save and then hands over to the menu.
  * All art is generated at runtime, so only the audio files are downloaded.
  */
 export class BootScene extends Phaser.Scene {
@@ -32,6 +33,7 @@ export class BootScene extends Phaser.Scene {
   private async boot(bar: Phaser.GameObjects.Rectangle): Promise<void> {
     this.makeTextures();
     makeFxTextures(this);
+    makeCharacterTextures(this);
     await this.loadAudio((f) => {
       bar.width = 240 * f;
       Platform.loadingProgress(Math.round(f * 80));
@@ -56,28 +58,6 @@ export class BootScene extends Phaser.Scene {
 
   private makeTextures(): void {
     const g = this.make.graphics({}, false);
-
-    // Runner: a head + body blob, tinted at runtime.
-    g.clear().fillStyle(0xffffff).fillCircle(12, 8, 7).fillRoundedRect(4, 14, 16, 18, 6);
-    g.generateTexture('runner', 24, 32);
-
-    // Skin shapes: white bodies (tinted at runtime) with dark details.
-    const body = () => g.clear().fillStyle(0xffffff).fillCircle(12, 8, 7).fillRoundedRect(4, 14, 16, 18, 6);
-    body().fillStyle(0x000000, 0.75).fillRect(4, 5, 16, 4).fillStyle(0xff3355).fillRect(18, 4, 6, 2);
-    g.generateTexture('runner_ninja', 24, 32);
-    g.clear().fillStyle(0xffffff).fillRect(5, 2, 14, 12).fillRoundedRect(4, 15, 16, 17, 3).fillRect(11, 0, 2, 3);
-    g.fillStyle(0x000000, 0.7).fillRect(7, 6, 4, 3).fillRect(13, 6, 4, 3).fillStyle(0x5ce1ff).fillCircle(12, 1, 2);
-    g.generateTexture('runner_robot', 24, 32);
-    body().fillRect(0, 15, 6, 4).fillRect(18, 13, 6, 4).fillStyle(0x000000, 0.6).fillCircle(9, 7, 2).fillCircle(15, 8, 1.5).fillRect(8, 22, 8, 2);
-    g.generateTexture('runner_zombie', 24, 32);
-    g.clear().fillStyle(0xffffff).fillCircle(12, 10, 9).fillRect(3, 10, 18, 16);
-    g.fillTriangle(3, 26, 9, 26, 6, 32).fillTriangle(9, 26, 15, 26, 12, 32).fillTriangle(15, 26, 21, 26, 18, 32);
-    g.fillStyle(0x000000, 0.7).fillCircle(9, 10, 2).fillCircle(15, 10, 2);
-    g.generateTexture('runner_ghost', 24, 32);
-    g.clear().fillStyle(0xffffff).fillCircle(12, 12, 7).fillRoundedRect(4, 18, 16, 14, 6);
-    g.fillStyle(0xffd23f).fillRect(5, 3, 14, 4).fillTriangle(5, 3, 8, 3, 5, -2).fillTriangle(10, 3, 14, 3, 12, -2).fillTriangle(16, 3, 19, 3, 19, -2);
-    g.fillRect(5, 0, 2, 4).fillRect(11, 0, 2, 4).fillRect(17, 0, 2, 4);
-    g.generateTexture('runner_king', 24, 32);
 
     // Saw blade: toothed disc with a hub, so the spin reads.
     // Drawn as a disc plus one triangle per tooth (concave polygons triangulate badly).
@@ -169,22 +149,6 @@ export class BootScene extends Phaser.Scene {
     g.clear().fillStyle(0x3d4a2a).fillRoundedRect(0, 4, 200, 16, 8).fillStyle(0xb6ff5c).fillRoundedRect(2, 6, 196, 6, 3);
     g.fillStyle(0x222b18).fillCircle(100, 12, 12).fillStyle(0x7dff3a).fillCircle(100, 12, 5);
     g.generateTexture('spinner', 200, 24);
-
-    // Brute: a wide, heavy body (tinted at runtime).
-    g.clear().fillStyle(0xffffff).fillCircle(18, 9, 8).fillRoundedRect(2, 16, 32, 26, 9);
-    g.fillStyle(0x000000, 0.35).fillRect(10, 22, 16, 4);
-    g.generateTexture('brute', 36, 44);
-
-    // Boss: big horned monster, white so the biome color tints it; face stays dark.
-    g.clear().fillStyle(0xffffff);
-    g.fillTriangle(30, 40, 46, 40, 22, 0).fillTriangle(110, 40, 94, 40, 118, 0);
-    g.fillEllipse(70, 92, 124, 110).fillRoundedRect(20, 120, 26, 40, 10).fillRoundedRect(94, 120, 26, 40, 10);
-    g.fillStyle(0x14081f).fillEllipse(48, 78, 22, 16).fillEllipse(92, 78, 22, 16);
-    g.fillStyle(0xff3355).fillCircle(50, 79, 5).fillCircle(90, 79, 5);
-    g.fillStyle(0x14081f).fillTriangle(34, 62, 62, 70, 36, 68).fillTriangle(106, 62, 78, 70, 104, 68);
-    g.fillRoundedRect(44, 104, 52, 20, 8).fillStyle(0xffffff);
-    for (let x = 50; x < 92; x += 10) g.fillTriangle(x, 104, x + 8, 104, x + 4, 113);
-    g.generateTexture('boss', 140, 162);
 
     // Treasure chest.
     g.clear().fillStyle(0x8a4b1c).fillRoundedRect(0, 14, 52, 28, 5).fillStyle(0xa8612a).fillRoundedRect(0, 2, 52, 16, 7);

@@ -17,6 +17,7 @@ import { fmt } from '../util/format';
 import { buyChest, buySkin, buyUpgrade, equipSkin, watchedSkinAd, type SavePatch } from '../meta/shop';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
+import { heroFront, SHOW_ART } from '../ui/characters';
 import { addIcon, makeButton } from '../ui/Button';
 import { backdrop, glow, gradText, NEON } from '../ui/Fx';
 import { makeCoinCounter } from '../ui/CoinCounter';
@@ -333,9 +334,9 @@ export class ShopScene extends Phaser.Scene {
       if (result.kind === 'skin') {
         const k = result.skin;
         [-84, 0, 84].forEach((dx, i) => {
-          const img = this.add.image(cx + dx, cy + 120, k.shape).setTint(k.color).setScale(0);
+          const img = this.add.image(cx + dx, cy + 120, heroFront(k.id)).setScale(0);
           layer.add(img);
-          this.tweens.add({ targets: img, y: cy - 30 - (i === 1 ? 18 : 0), scale: 3.6, duration: 520, delay: i * 90, ease: 'Back.Out' });
+          this.tweens.add({ targets: img, y: cy - 30 - (i === 1 ? 18 : 0), scale: 3.6 * SHOW_ART, duration: 520, delay: i * 90, ease: 'Back.Out' });
           this.tweens.add({ targets: img, y: '-=10', duration: 700, delay: 700 + i * 120, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
         });
         show.push(this.rarityChip(cx, cy + 110, rarity.name, rarity.color));
@@ -422,9 +423,8 @@ export class ShopScene extends Phaser.Scene {
     // Three little runners as the preview.
     const preview = [-26, 0, 26].map((dx, i) =>
       this.add
-        .image(dx, -38 + (i === 1 ? -6 : 0), skin.shape)
-        .setTint(skin.color)
-        .setScale(1.35)
+        .image(dx, -38 + (i === 1 ? -6 : 0), heroFront(skin.id))
+        .setScale(1.35 * SHOW_ART)
         .setAlpha(owned || !skin.chestOnly ? 1 : 0.35),
     );
     const name = this.add.text(0, 2, skin.name, { fontFamily: FONT, fontSize: '17px', color: rarity.css }).setOrigin(0.5);
