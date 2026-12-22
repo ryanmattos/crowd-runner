@@ -17,7 +17,7 @@ import { fmt } from '../util/format';
 import { buyChest, buySkin, buyUpgrade, equipSkin, watchedSkinAd, type SavePatch } from '../meta/shop';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
-import { addCoinIcon, makeButton } from '../ui/Button';
+import { addIcon, makeButton } from '../ui/Button';
 import { backdrop, glow, gradText, NEON } from '../ui/Fx';
 import { makeCoinCounter } from '../ui/CoinCounter';
 
@@ -107,7 +107,7 @@ export class ShopScene extends Phaser.Scene {
     const afford = SaveManager.state.coins >= cost;
     const btn = makeButton(this, GAME_WIDTH - 115, y, fmt(cost), afford ? 0x2ee59d : GREY, () =>
       this.apply(buyUpgrade(SaveManager.state, u.id), 'Not enough coins'), 150);
-    addCoinIcon(this, btn, 150);
+    addIcon(this, btn, 150);
   }
 
   /** Mystery chest: coins or a rewarded ad for a random skin, weighted by rarity. */
@@ -128,8 +128,8 @@ export class ShopScene extends Phaser.Scene {
     const price = chestPrice(s.level);
     const btn = makeButton(this, 374, y, fmt(price), s.coins >= price ? 0x2ee59d : GREY, () => void this.chest(true), 140);
     btn.setScale(0.8);
-    addCoinIcon(this, btn, 140);
-    makeButton(this, 474, y, '▶', 0xffb000, () => void this.chest(false), 70).setScale(0.8);
+    addIcon(this, btn, 140);
+    if (Platform.rewardedSupported) makeButton(this, 474, y, 'AD', 0xffb000, () => void this.chest(false), 70).setScale(0.8);
   }
 
   private async chest(paid: boolean): Promise<void> {
@@ -168,7 +168,7 @@ export class ShopScene extends Phaser.Scene {
     const top = tiers.indexOf(final);
     const rarity = RARITY[final];
     const layer = this.add.container(0, 0).setDepth(100);
-    const dim = this.add.rectangle(cx, 480, GAME_WIDTH, 960, 0x07030f, 0).setInteractive();
+    const dim = this.add.rectangle(cx, 480, 4000, 3000, 0x07030f, 0).setInteractive();
     layer.add(dim);
     this.tweens.add({ targets: dim, fillAlpha: 0.88, duration: 220 });
 
@@ -437,7 +437,7 @@ export class ShopScene extends Phaser.Scene {
     let color = '#ffffff';
     if (equipped) [status, color] = ['EQUIPPED', '#2ee59d'];
     else if (owned) status = 'EQUIP';
-    else if (skin.ads) [status, color] = [`▶ AD ${s.skinAds[skin.id] ?? 0}/${skin.ads}`, '#ffb000'];
+    else if (skin.ads) [status, color] = Platform.rewardedSupported ? [`WATCH AD ${s.skinAds[skin.id] ?? 0}/${skin.ads}`, '#ffb000'] : ['LOCKED', '#9a94b0'];
     else if (skin.chestOnly) [status, color] = ['CHEST ONLY', '#9a94b0'];
     else [status, color] = [fmt(skin.price), s.coins >= skin.price ? '#ffd23f' : '#9a94b0'];
     const label = this.add.text(0, 54, status, { fontFamily: FONT, fontSize: '18px', color }).setOrigin(0.5);

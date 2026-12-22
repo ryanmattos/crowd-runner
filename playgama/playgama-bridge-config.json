@@ -1,0 +1,11 @@
+{
+    "advertisement": {
+        "minimumDelayBetweenInterstitial": 60,
+        "interstitial": {
+            "placements": [{ "id": "level_end" }]
+        },
+        "rewarded": {
+            "placements": [{ "id": "result_multiplier" }, { "id": "shop_skin" }, { "id": "shop_chest" }]
+        }
+    }
+}

@@ -8,7 +8,7 @@ import { Platform } from '../platform/Platform';
  * whenever the shape changes. Keep the JSON well under 500 KiB.
  */
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 export interface SaveData {
   version: number;
@@ -25,6 +25,8 @@ export interface SaveData {
   skin: string;
   /** Rewarded ads watched so far toward each ad-unlocked skin. */
   skinAds: Record<string, number>;
+  /** Player turned the sound off with the in-game button. */
+  muted: boolean;
 }
 
 function defaults(): SaveData {
@@ -38,6 +40,7 @@ function defaults(): SaveData {
     skins: [DEFAULT_SKIN],
     skin: DEFAULT_SKIN,
     skinAds: {},
+    muted: false,
   };
 }
 
@@ -65,7 +68,8 @@ function migrate(raw: AnySave): SaveData {
     data.xp = xp;
     data.version = 3;
   }
-  // Future: if (from < 4) { ...; data.version = 3; }
+  // v3 -> v4: mute button. The default below fills it.
+  // Future: if (from < 5) { ...; data.version = 5; }
 
   return sanitize({ ...defaults(), ...data, version: SAVE_VERSION } as SaveData);
 }
@@ -95,6 +99,7 @@ function sanitize(d: SaveData): SaveData {
     skins: [...new Set(skins)],
     skin: skins.includes(d.skin) ? d.skin : DEFAULT_SKIN,
     skinAds,
+    muted: d.muted === true,
   };
 }
 

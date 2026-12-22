@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH, SCENES } from '../config';
+import { Sfx } from '../audio/Sfx';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
 import { playerLevelOf, SKINS, UPGRADES, skinById, upgradeCost } from '../meta/economy';
@@ -8,6 +9,7 @@ import { biomeOf } from '../run/biomes';
 import { biomeTitle } from '../ui/BiomeTitle';
 import { makeButton } from '../ui/Button';
 import { makeCoinCounter } from '../ui/CoinCounter';
+import { makeMuteButton } from '../ui/MuteButton';
 import { addBloom, backdrop, glow, gradText, NEON, pulse } from '../ui/Fx';
 
 let announcedReady = false;
@@ -44,6 +46,8 @@ export class MenuScene extends Phaser.Scene {
 
     makeCoinCounter(this, GAME_WIDTH - 16, 50, coins);
 
+    makeMuteButton(this, GAME_WIDTH - 46, 118);
+
     // Player level badge + XP bar, top left.
     const pl = playerLevelOf(xp);
     this.add.circle(52, 50, 30, 0x7a5cff).setStrokeStyle(4, 0x7ef0ff);
@@ -73,6 +77,7 @@ export class MenuScene extends Phaser.Scene {
     }
     this.tweens.add({ targets: play, scale: 1.06, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
 
+    Sfx.startMusic();
     if (!announcedReady) {
       announcedReady = true;
       Platform.gameReady();

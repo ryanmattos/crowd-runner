@@ -1,8 +1,8 @@
-// Checks dist/ against YouTube Playables file rules.
+// Checks dist/ (or the folder given as argument) against YouTube Playables file rules.
 import { readdirSync, statSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-const DIST = 'dist';
+const DIST = process.argv[2] ?? 'dist';
 const KiB = 1024;
 const MiB = 1024 * KiB;
 const NAME_OK = /^[A-Za-z0-9_.-]+$/;

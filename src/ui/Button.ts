@@ -92,13 +92,13 @@ export function makeButton(
 }
 
 /**
- * Puts a coin icon in front of a button's label and centers the pair, shrinking
+ * Puts an icon (a coin unless told otherwise) in front of a button's label and centers the pair, shrinking
  * the label if the price is too wide, so the icon never spills off the button.
  */
-export function addCoinIcon(scene: Phaser.Scene, btn: Phaser.GameObjects.Container, width: number, iconScale = 0.8): void {
+export function addIcon(scene: Phaser.Scene, btn: Phaser.GameObjects.Container, width: number, key = 'coin', iconScale = 0.8): void {
   const label = btn.getData('label') as Phaser.GameObjects.Text;
   label.setText(label.text.trim());
-  const icon = scene.add.image(0, 0, 'coin').setScale(iconScale);
+  const icon = scene.add.image(0, 0, key).setScale(iconScale);
   const gap = 6;
   const room = width - 30;
   const fit = (room - icon.displayWidth - gap) / label.width;

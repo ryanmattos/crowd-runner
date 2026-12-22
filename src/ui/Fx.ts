@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
-import { GAME_HEIGHT, GAME_WIDTH } from '../config';
+import { GAME_WIDTH } from '../config';
+import { fitView } from './view';
 
 /**
  * Shared "make it pop" helpers: camera bloom, gradient sticker text, glow
@@ -133,7 +134,7 @@ export function shine(scene: Phaser.Scene, parent: Phaser.GameObjects.Container,
 
 /**
  * Animated menu background: deep gradient, slowly spinning light rays,
- * drifting colored blobs and twinkling sparkles.
+ * drifting colored blobs and twinkling sparkles. Fills the whole window.
  */
 export function backdrop(scene: Phaser.Scene, top: number, bottom: number, accent: number[] = [NEON.pink, NEON.cyan, NEON.purple]): void {
   const key = `bg_${top.toString(16)}_${bottom.toString(16)}`;
@@ -149,7 +150,12 @@ export function backdrop(scene: Phaser.Scene, top: number, bottom: number, accen
       tex.refresh();
     }
   }
-  scene.add.image(GAME_WIDTH / 2, GAME_HEIGHT / 2, key).setDisplaySize(GAME_WIDTH, GAME_HEIGHT).setDepth(-10);
+  const bg = scene.add.image(0, 0, key).setDepth(-10);
+  const twinkle = new Phaser.Geom.Rectangle();
+  const view = fitView(scene, (v) => {
+    bg.setPosition(v.cx, v.cy).setDisplaySize(v.width, v.height);
+    twinkle.setTo(v.left, v.top, v.width, v.height);
+  });
 
   const rays = scene.add
     .image(GAME_WIDTH / 2, 300, 'rays')
@@ -161,7 +167,7 @@ export function backdrop(scene: Phaser.Scene, top: number, bottom: number, accen
   scene.tweens.add({ targets: rays, angle: 360, duration: 40000, repeat: -1 });
 
   accent.forEach((c, i) => {
-    const b = glow(scene, Phaser.Math.Between(60, GAME_WIDTH - 60), 200 + i * 260, c, 520, 0.22).setDepth(-9);
+    const b = glow(scene, Phaser.Math.Between(view.left + 60, view.right - 60), 200 + i * 260, c, 520, 0.22).setDepth(-9);
     scene.tweens.add({
       targets: b,
       x: { from: b.x, to: GAME_WIDTH - b.x },
@@ -175,8 +181,7 @@ export function backdrop(scene: Phaser.Scene, top: number, bottom: number, accen
 
   scene.add
     .particles(0, 0, 'sparkle', {
-      x: { min: 0, max: GAME_WIDTH },
-      y: { min: 0, max: GAME_HEIGHT },
+      emitZone: { type: 'random', source: twinkle, quantity: 1 } as Phaser.Types.GameObjects.Particles.EmitZoneData,
       scale: { start: 0, end: 0.6, ease: 'Sine.easeInOut' },
       alpha: { start: 1, end: 0 },
       lifespan: 1400,

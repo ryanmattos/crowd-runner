@@ -61,6 +61,9 @@ import {
 import { fmt, fmtMult } from '../util/format';
 import { SaveManager } from '../save/SaveManager';
 import { Sfx } from '../audio/Sfx';
+import { makeMuteButton } from '../ui/MuteButton';
+import { fitView } from '../ui/view';
+import { Platform } from '../platform/Platform';
 import { addBloom, glow, gradText, setGradient } from '../ui/Fx';
 import { biomeTitle } from '../ui/BiomeTitle';
 import { css, shade } from '../ui/fxTextures';
@@ -307,6 +310,8 @@ type KillHow = 'pop' | 'fall' | 'burn' | 'zap';
 export class RunScene extends Phaser.Scene {
   private level!: LevelDef;
   private count = START_COUNT;
+  /** World y of the top of the window (0 or less). */
+  private viewTop = 0;
   private crowdX = GAME_WIDTH / 2;
   private targetX = GAME_WIDTH / 2;
   private cx = GAME_WIDTH / 2;
@@ -533,7 +538,7 @@ export class RunScene extends Phaser.Scene {
     this.speed = this.level.event === 'frenzy' ? SPEED * FRENZY_SPEED : SPEED;
     this.coinValue = roadCoinValue(this.level.level);
 
-    this.view = new BiomeView(this, biomeOf(this.level.level), ROAD_LEFT, ROAD_RIGHT, GAME_HEIGHT);
+    this.view = new BiomeView(this, biomeOf(this.level.level), ROAD_LEFT, ROAD_RIGHT);
     this.buildLevel();
     this.buildCrowd();
     this.buildEffects();
@@ -554,7 +559,10 @@ export class RunScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(20);
 
-    this.introBanner();
+    makeMuteButton(this, GAME_WIDTH - 34, 40);
+    Platform.levelStarted(this.level.level);
+    if (this.level.level === 1 && save.xp === 0) this.tutorial();
+    else this.introBanner();
     if (this.level.event === 'frenzy') this.speedLines();
     // Skins that start with a power-up get it once the intro banner clears.
     const startPower = this.skin.ability.power;
@@ -563,18 +571,20 @@ export class RunScene extends Phaser.Scene {
       this.time.delayedCall(1200, () => this.phase === 'run' && this.activatePower(pick));
     }
 
+    // Not p.worldX: that one also moves with the camera's zoom punches.
+    const worldX = (p: Phaser.Input.Pointer) => p.x + this.cameras.main.scrollX;
     const steer = (p: Phaser.Input.Pointer) => {
-      this.targetX = Phaser.Math.Clamp(p.x, ROAD_LEFT + 30, ROAD_RIGHT - 30);
+      this.targetX = Phaser.Math.Clamp(worldX(p), ROAD_LEFT + 30, ROAD_RIGHT - 30);
     };
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
       if (!p.isDown) return;
-      this.dragBy(p.x - this.lastPointerX);
-      this.lastPointerX = p.x;
+      this.dragBy(worldX(p) - this.lastPointerX);
+      this.lastPointerX = worldX(p);
       steer(p);
     });
     // A new touch jumps the target but isn't a swipe, so it doesn't squeeze.
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      this.lastPointerX = p.x;
+      this.lastPointerX = worldX(p);
       steer(p);
     });
 
@@ -636,6 +646,47 @@ export class RunScene extends Phaser.Scene {
       this.tweens.add({ targets: t, alpha: 0, y: t.y - 30, delay: 2300 + i * 80, duration: 300, onComplete: () => t.destroy() });
     });
     if (ev.id !== 'none') this.time.delayedCall(260, () => Sfx.whoosh());
+  }
+
+  /**
+   * First run ever: a hand shows the drag until the player does it, then an
+   * arrow points at the better gate of the first row.
+   */
+  private tutorial(): void {
+    const y = PLAYER_Y + 130;
+    const style = { fontFamily: FONT, fontSize: '34px', color: '#ffffff', stroke: '#000000', strokeThickness: 7 };
+    const track = this.add.rectangle(GAME_WIDTH / 2, y - 26, 240, 8, 0xffffff, 0.35);
+    const hand = this.add.image(GAME_WIDTH / 2 - 110, y, 'hand');
+    const label = this.add.text(GAME_WIDTH / 2, y + 62, 'DRAG TO MOVE', style).setOrigin(0.5);
+    const drag = [track, hand, label].map((o) => o.setDepth(45));
+    this.tweens.add({ targets: hand, x: GAME_WIDTH / 2 + 110, duration: 750, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+
+    const row = this.gateRows[0];
+    const worth = (g: GateDef) => (g.op === 'x' ? 100 : g.op === '+' ? 50 : g.op === '?' ? 0 : -100) + g.value;
+    const best = worth(row.def.left) >= worth(row.def.right) ? ROAD_LEFT + ROAD_W / 4 : ROAD_RIGHT - ROAD_W / 4;
+    const arrow = this.scroll(this.add.image(best, 0, 'icon_next').setAngle(90).setScale(1.8).setTint(COLORS.good).setDepth(45), row.def.y + 95);
+    this.tweens.add({ targets: arrow, scale: 2.4, duration: 350, yoyo: true, repeat: -1 });
+
+    let moved = 0;
+    let last = this.targetX;
+    const watch = this.time.addEvent({
+      delay: 50,
+      loop: true,
+      callback: () => {
+        moved += Math.abs(this.targetX - last);
+        last = this.targetX;
+        if (moved > 80 && hand.active) {
+          this.tweens.killTweensOf(hand);
+          track.destroy();
+          hand.destroy();
+          label.setText('GROW YOUR CROWD!');
+        }
+        if (!row.used) return;
+        watch.remove();
+        arrow.setVisible(false);
+        this.tweens.add({ targets: drag.filter((o) => o.active), alpha: 0, duration: 250 });
+      },
+    });
   }
 
   private buildLevel(): void {
@@ -1001,7 +1052,6 @@ export class RunScene extends Phaser.Scene {
     this.hurt = this.add
       .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT)
       .setStrokeStyle(40, COLORS.bad, 1)
-      .setScrollFactor(0)
       .setDepth(40)
       .setAlpha(0);
     // Power-up HUD (top left), shield bubble and flamethrower.
@@ -1047,9 +1097,14 @@ export class RunScene extends Phaser.Scene {
     // Full-screen color flash for crits and jackpots.
     this.flash = this.add
       .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, GOLD)
-      .setScrollFactor(0)
       .setDepth(39)
       .setAlpha(0);
+    // Both reach the window edges, whatever its shape.
+    fitView(this, (v) => {
+      this.viewTop = v.top;
+      this.hurt.setSize(v.width, v.height);
+      this.flash.setSize(v.width, v.height);
+    });
     this.bigText = gradText(this, GAME_WIDTH / 2, 170, ' ', { size: 96, top: '#fff6b0', bottom: '#ff8a1f', strokeThickness: 12, shadowY: 8 })
       .setDepth(30)
       .setVisible(false);
@@ -1357,7 +1412,7 @@ export class RunScene extends Phaser.Scene {
     }
     const top = ey - spacing * Math.sqrt(visible) * FLATTEN - 34;
     e.label.setText((e.label.getData('icon') as string) + fmt(e.count)).setPosition(e.x, top);
-    const onScreen = visible > 0 && ey > -100 && ey < GAME_HEIGHT + 100;
+    const onScreen = visible > 0 && ey > this.viewTop - 100 && ey < GAME_HEIGHT - this.viewTop + 100;
     const size = spacing * Math.sqrt(visible) * 2 + 80;
     const g = this.enemyGlows.get(e);
     if (g) g.setVisible(onScreen).setPosition(e.x, ey).setDisplaySize(size, size * FLATTEN);
@@ -2726,6 +2781,7 @@ export class RunScene extends Phaser.Scene {
   }
 
   private endRun(result: RunResult, delay: number): void {
+    Platform.levelEnded(result.level, result.won);
     this.time.delayedCall(delay, () => this.scene.start(SCENES.result, result));
   }
 }
