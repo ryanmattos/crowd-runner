@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { COLORS, GAME_HEIGHT, GAME_WIDTH, SCENES } from '../config';
+import { Sfx } from '../audio/Sfx';
 import { applyMute } from '../audio/mute';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
@@ -9,7 +10,7 @@ import { makeFxTextures, shade } from '../ui/fxTextures';
 /**
  * Shows the loading screen, tells the SDK the first frame is up, builds the
  * placeholder textures, loads the save and then hands over to the menu.
- * All art is generated at runtime for now, so there is nothing to download.
+ * All art is generated at runtime, so only the audio files are downloaded.
  */
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -31,13 +32,26 @@ export class BootScene extends Phaser.Scene {
   private async boot(bar: Phaser.GameObjects.Rectangle): Promise<void> {
     this.makeTextures();
     makeFxTextures(this);
-    bar.width = 150;
-    Platform.loadingProgress(50);
+    await this.loadAudio((f) => {
+      bar.width = 240 * f;
+      Platform.loadingProgress(Math.round(f * 80));
+    });
     await SaveManager.load();
     applyMute(this.game);
     bar.width = 300;
     Platform.loadingProgress(100);
     this.scene.start(SCENES.menu);
+  }
+
+  /** Loaded from here, not preload(), so the bar is already on screen. */
+  private loadAudio(progress: (f: number) => void): Promise<void> {
+    Sfx.preload(this.load);
+    this.load.on(Phaser.Loader.Events.PROGRESS, progress);
+    return new Promise((resolve) => {
+      // Also fires when some files failed; missing sounds are skipped.
+      this.load.once(Phaser.Loader.Events.COMPLETE, () => resolve());
+      this.load.start();
+    });
   }
 
   private makeTextures(): void {

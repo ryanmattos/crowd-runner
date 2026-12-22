@@ -34,7 +34,7 @@ src/
   ui/CoinCounter.ts       coin pill
   ui/Button.ts            tappable button
   util/rng.ts             seeded PRNG for level generation
-  audio/Sfx.ts            synthesized sound effects (Web Audio, no audio files)
+  audio/Sfx.ts            sound effects and music (files in public/audio)
 ```
 
 ## Playables rules this base follows
@@ -67,8 +67,8 @@ the root. The config is `playgama/playgama-bridge-config.json`. Rules it follows
 - A mute button (menu and run) that is remembered. YouTube builds don't show it.
 - The canvas fills any window shape: scenes keep the 540x960 column centered
   (`ui/view.ts`) and backgrounds reach the edges.
-- Still open: Playgama rejects sound synthesized in code and wants background
-  music, so `audio/Sfx.ts` needs recorded files (ogg/mp3) before submission.
+- Sound is recorded files, not synthesized, with background music (`public/audio`,
+  all CC0, sources in `CREDITS.txt`).
 
 ## A level
 
@@ -186,12 +186,10 @@ In a dev build you can test pause from the console: `__platform.setPaused(true)`
 
 ## Juice
 
-- **Sound:** every effect is synthesized in `audio/Sfx.ts` with Web Audio on
-  Phaser's own context, routed through Phaser's master mute node. So the SDK's
-  `isAudioEnabled` / `onAudioEnabledChange` silence it, an SDK pause drops its
-  gain to 0, and nothing new plays while paused. There is no in-game mute
-  button. Repeating sounds (saw pops, falls, battle ticks, coin ticks) are
-  throttled. In a dev build `window.__sfx` exposes it for testing.
+- **Sound:** `audio/Sfx.ts` plays CC0 files through Phaser's sound manager,
+  reusing each one at different pitches. The SDK's audio flag mutes the manager
+  and an SDK pause pauses it. Repeating sounds are throttled. In a dev build
+  `window.__sfx` exposes it for testing.
 - **Run:** gate bursts and floating `+N`/`-N`, a streak word for good gates in
   a row (NICE → UNSTOPPABLE), milestone celebrations at 50/100/250/…, saw
   sparks, dust behind the crowd, red edge flash on damage, zoom-in during

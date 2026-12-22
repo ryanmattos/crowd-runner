@@ -2,30 +2,25 @@ import Phaser from 'phaser';
 import { Platform } from '../platform/Platform';
 
 /**
- * Every sound effect is synthesized with Web Audio at play time: no audio
- * files to download, nothing near the Playables size limits.
+ * Sound effects and the background music. Everything is a recorded file in
+ * public/audio (all CC0, see CREDITS.txt there): Playgama rejects sound that
+ * is synthesized in code. One file covers many moments by changing its pitch
+ * (`rate`) and volume.
  *
- * Output goes through Phaser's master mute node, so `game.sound.mute` (driven
- * by the SDK's isAudioEnabled / onAudioEnabledChange in main.ts) silences it.
- * On top of that a local gain drops to 0 while the SDK has the game paused,
- * and nothing new starts while paused or muted.
- *
- * The AudioContext is Phaser's own, which Phaser unlocks on the first touch.
+ * It all plays through Phaser's sound manager, so `game.sound.mute` and the
+ * pauseAll / resumeAll in main.ts cover it.
  */
 
-type Wave = OscillatorType;
+const FILES = [
+  'gate', 'gate_big', 'gate_bad', 'ding', 'crit', 'hit', 'jackpot', 'coins', 'shimmer', 'power', 'level_up', 'pop', 'fall', 'clash', 'win',
+  'slam', 'fanfare', 'fanfare_big', 'confetti', 'lose', 'coin', 'tap', 'whoosh', 'shoot', 'zap', 'boom', 'laser', 'knock', 'riser',
+] as const;
+type FileKey = (typeof FILES)[number];
 
-interface Tone {
-  freq: number;
-  /** Pitch at the end of the note (glide). Defaults to freq. */
-  to?: number;
-  dur: number;
-  type?: Wave;
-  vol?: number;
-  /** Seconds from now. */
-  at?: number;
-  attack?: number;
-}
+const MUSIC_VOLUME = 0.22;
+const SFX_VOLUME = 0.6;
+
+const semitones = (n: number) => Math.pow(2, n / 12);
 
 const MIN_GAP_MS: Record<string, number> = {
   pop: 35,
@@ -42,211 +37,177 @@ const MIN_GAP_MS: Record<string, number> = {
 
 class SfxImpl {
   private game: Phaser.Game | null = null;
-  private out: GainNode | null = null;
-  private noise: AudioBuffer | null = null;
   private last: Record<string, number> = {};
+  private music: Phaser.Sound.BaseSound | null = null;
 
   /** Call once the game exists (after READY). */
   init(game: Phaser.Game): void {
     this.game = game;
-    const ctx = this.ctx();
-    if (!ctx) return;
-    const mgr = game.sound as Phaser.Sound.WebAudioSoundManager;
-    this.out = ctx.createGain();
-    this.out.gain.value = 0.55;
-    this.out.connect(mgr.destination);
+  }
 
-    // One second of white noise, reused for every hit / whoosh.
-    this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-    const data = this.noise.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  /** Queue every file on the boot scene's loader. */
+  preload(load: Phaser.Loader.LoaderPlugin): void {
+    for (const key of [...FILES, 'music']) load.audio(key, `audio/${key}.mp3`);
+  }
 
-    Platform.onPause(() => this.setGain(0));
-    Platform.onResume(() => this.setGain(0.55));
+  /** Starts the looping music once; Phaser holds it until the first touch. */
+  startMusic(): void {
+    if (this.music || !this.game?.cache.audio.exists('music')) return;
+    this.music = this.game.sound.add('music', { loop: true, volume: MUSIC_VOLUME });
+    this.music.play();
   }
 
   // ---- the sound palette ---------------------------------------------------
 
-  /** Good gate. `power` 0..1 raises the pitch and adds notes for bigger gains. */
+  /** Good gate. `power` 0..1 raises the pitch; big gains get their own sound. */
   gateGood(power: number): void {
     if (!this.ready('gate')) return;
-    const base = 520 + power * 260;
-    const notes = power > 0.6 ? [1, 1.25, 1.5, 2] : [1, 1.25, 1.5];
-    notes.forEach((m, i) => this.tone({ freq: base * m, dur: 0.12, type: 'triangle', vol: 0.35, at: i * 0.05 }));
-    this.tone({ freq: base * 2, dur: 0.25, type: 'sine', vol: 0.15, at: notes.length * 0.05 });
+    this.play(power > 0.6 ? 'gate_big' : 'gate', 0.8, 1 + power * 0.3);
   }
 
-  /** Bad gate: a short, sad downward buzz. */
+  /** Bad gate: a short, sad falling sound. */
   gateBad(): void {
     if (!this.ready('gate')) return;
-    this.tone({ freq: 330, to: 140, dur: 0.28, type: 'sawtooth', vol: 0.18 });
-    this.tone({ freq: 220, to: 110, dur: 0.3, type: 'square', vol: 0.08, at: 0.04 });
+    this.play('gate_bad', 0.7);
   }
 
   /** Streak of good gates: a sparkle that climbs with the streak. */
   combo(streak: number): void {
     if (!this.ready('combo')) return;
-    const base = 880 * Math.pow(1.06, Math.min(streak, 10));
-    [1, 1.5, 2].forEach((m, i) => this.tone({ freq: base * m, dur: 0.09, type: 'sine', vol: 0.18, at: 0.12 + i * 0.04 }));
+    this.play('ding', 0.45, semitones(Math.min(streak, 10)), 0.12);
   }
 
-  /** Gate crit: a bright metallic ring with a rising sparkle. `power` 0..1. */
+  /** Gate crit: a hit with a bright sparkle. `power` 0..1. */
   crit(power: number): void {
     if (!this.ready('crit')) return;
-    const base = 990 + power * 330;
-    this.noiseBurst(0.12, 3000, 0.2, 6000);
-    [1, 1.26, 1.5, 2, 2.52].forEach((m, i) => this.tone({ freq: base * m, dur: 0.1, type: 'square', vol: 0.09, at: i * 0.035 }));
-    this.tone({ freq: base * 2, dur: 0.45, type: 'sine', vol: 0.18, at: 0.18 });
+    this.play('hit', 0.6);
+    this.play('crit', 0.8, 1 + power * 0.25, 0.03);
   }
 
-  /** JACKPOT: slot-machine arpeggio, then a long shimmering chord. */
+  /** JACKPOT: a fanfare, pouring coins and a long shimmer. */
   jackpot(): void {
     if (!this.ready('jackpot')) return;
-    const notes = [523, 659, 784, 1047, 784, 1047, 1319, 1568, 2093];
-    notes.forEach((f, i) => this.tone({ freq: f, dur: 0.09, type: 'square', vol: 0.1, at: i * 0.055 }));
-    const end = notes.length * 0.055;
-    [1047, 1319, 1568, 2093].forEach((f) => this.tone({ freq: f, dur: 1.1, type: 'triangle', vol: 0.12, at: end }));
-    this.noiseBurst(0.5, 4000, 0.15, 9000);
+    this.play('jackpot', 0.9);
+    this.play('coins', 0.7, 1, 0.3);
+    this.play('shimmer', 0.7, 1, 0.45);
   }
 
   /** Power-up picked up: a quick rising zap. */
   powerUp(): void {
     if (!this.ready('power')) return;
-    this.tone({ freq: 300, to: 1400, dur: 0.22, type: 'sawtooth', vol: 0.12 });
-    [880, 1175, 1760].forEach((f, i) => this.tone({ freq: f, dur: 0.1, type: 'triangle', vol: 0.2, at: 0.12 + i * 0.05 }));
+    this.play('power', 0.7, 1.25);
   }
 
   /** Player level up on the result screen. */
   levelUp(): void {
     if (!this.ready('levelup')) return;
-    [392, 523, 659, 784, 1047].forEach((f, i) => this.tone({ freq: f, dur: 0.14, type: 'triangle', vol: 0.25, at: i * 0.07 }));
-    this.tone({ freq: 1568, dur: 0.6, type: 'sine', vol: 0.15, at: 0.38 });
+    this.play('level_up', 0.9);
+    this.play('shimmer', 0.5, 1.1, 0.35);
   }
 
   /** A runner hit by a saw. Throttled, so a big hit is a crunch, not a wall. */
   pop(): void {
     if (!this.ready('pop')) return;
-    this.noiseBurst(0.06, 2400, 0.22);
-    this.tone({ freq: Phaser.Math.Between(500, 800), to: 200, dur: 0.06, type: 'square', vol: 0.08 });
+    this.play('pop', 0.35, Phaser.Math.FloatBetween(0.85, 1.25));
   }
 
   /** A runner falling into a hole. */
   fall(): void {
     if (!this.ready('fall')) return;
-    this.tone({ freq: Phaser.Math.Between(700, 900), to: 160, dur: 0.3, type: 'sine', vol: 0.15 });
+    this.play('fall', 0.45, Phaser.Math.FloatBetween(0.6, 0.9));
   }
 
   /** One tick of a crowd-vs-crowd fight. */
   clash(): void {
     if (!this.ready('clash')) return;
-    this.noiseBurst(0.05, Phaser.Math.Between(900, 1600), 0.25);
-    this.tone({ freq: Phaser.Math.Between(120, 180), dur: 0.05, type: 'square', vol: 0.12 });
+    this.play('clash', 0.6, Phaser.Math.FloatBetween(0.8, 1.2));
   }
 
   /** Our crowd won the fight. */
   battleWin(): void {
     if (!this.ready('win')) return;
-    this.noiseBurst(0.18, 600, 0.3);
-    [523, 659, 784].forEach((f, i) => this.tone({ freq: f, dur: 0.14, type: 'triangle', vol: 0.3, at: 0.05 + i * 0.06 }));
+    this.play('slam', 0.7);
+    this.play('win', 0.8, 1, 0.05);
   }
 
   /** Ladder step `i`: every step is a semitone-ish higher, so climbing sings. */
   ladderStep(i: number): void {
     if (!this.ready('step')) return;
-    const f = 440 * Math.pow(2, (i * 2) / 12);
-    this.tone({ freq: f, dur: 0.16, type: 'triangle', vol: 0.32 });
-    this.tone({ freq: f * 2, dur: 0.12, type: 'sine', vol: 0.12, at: 0.03 });
+    this.play('gate', 0.75, semitones(i * 2));
   }
 
   /** End of the ladder. Bigger multiplier, longer fanfare. */
   fanfare(mult: number): void {
     if (!this.ready('fanfare')) return;
-    const notes = [523, 659, 784, 1047, 1319, 1568].slice(0, 3 + Math.min(3, Math.floor(mult / 2)));
-    notes.forEach((f, i) => this.tone({ freq: f, dur: 0.18, type: 'triangle', vol: 0.3, at: i * 0.09 }));
-    const end = notes.length * 0.09;
-    this.tone({ freq: notes[notes.length - 1], dur: 0.6, type: 'sine', vol: 0.22, at: end });
-    this.tone({ freq: notes[notes.length - 1] * 1.5, dur: 0.6, type: 'sine', vol: 0.12, at: end });
+    this.play(mult >= 5 ? 'fanfare_big' : 'fanfare', 1);
+    this.play('confetti', 0.6, 1, 0.1);
   }
 
   lose(): void {
     if (!this.ready('lose')) return;
-    [392, 370, 349, 262].forEach((f, i) =>
-      this.tone({ freq: f, to: i === 3 ? 180 : f, dur: i === 3 ? 0.5 : 0.18, type: 'sawtooth', vol: 0.14, at: i * 0.18 }),
-    );
+    this.play('lose', 0.9);
   }
 
   /** Coin counting up on the result screen. */
   coin(pitch = 0): void {
     if (!this.ready('coin')) return;
-    const f = 1200 + pitch * 400;
-    this.tone({ freq: f, dur: 0.05, type: 'square', vol: 0.07 });
-    this.tone({ freq: f * 1.5, dur: 0.12, type: 'sine', vol: 0.12, at: 0.04 });
+    this.play('coin', 0.35, 1 + pitch * 0.4);
   }
 
   tap(): void {
     if (!this.ready('tap')) return;
-    this.tone({ freq: 660, to: 880, dur: 0.06, type: 'sine', vol: 0.2 });
+    this.play('tap', 0.7);
   }
 
   /** Fast filtered noise rising: used for "something big is coming". */
   whoosh(): void {
     if (!this.ready('whoosh')) return;
-    this.noiseBurst(0.3, 800, 0.18, 3200);
+    this.play('whoosh', 0.6);
   }
 
   /** Blaster bolt: a soft, quick pew. Throttled so a volley stays light. */
   shoot(): void {
     if (!this.ready('shoot')) return;
-    this.tone({ freq: Phaser.Math.Between(1300, 1500), to: 500, dur: 0.07, type: 'square', vol: 0.05 });
+    this.play('shoot', 0.12, Phaser.Math.FloatBetween(0.95, 1.15));
   }
 
   /** Tesla chain: crackle. */
   zap(): void {
     if (!this.ready('zap')) return;
-    this.noiseBurst(0.09, 4200, 0.16, 1800);
-    this.tone({ freq: 90, dur: 0.08, type: 'sawtooth', vol: 0.08 });
+    this.play('zap', 0.4, Phaser.Math.FloatBetween(0.9, 1.2));
   }
 
   /** Rocket impact: low thump plus noise. */
   boom(): void {
     if (!this.ready('boom')) return;
-    this.noiseBurst(0.22, 500, 0.32, 160);
-    this.tone({ freq: 140, to: 45, dur: 0.22, type: 'sine', vol: 0.3 });
+    this.play('boom', 0.7, Phaser.Math.FloatBetween(0.95, 1.1));
   }
 
   /** Laser beam hum while it's hitting something. */
   laser(): void {
     if (!this.ready('laser')) return;
-    this.tone({ freq: 220, to: 240, dur: 0.12, type: 'sawtooth', vol: 0.035 });
+    this.play('laser', 0.12);
   }
 
   /** Chest being tapped open: each tap `i` (0..2) knocks harder and higher. */
   chestTap(i: number): void {
     if (!this.ready('chestTap')) return;
-    this.noiseBurst(0.08, 900 + i * 500, 0.3);
-    this.tone({ freq: 200 + i * 120, to: 90, dur: 0.12, type: 'square', vol: 0.14 });
-    this.tone({ freq: 660 * Math.pow(1.26, i), dur: 0.14, type: 'triangle', vol: 0.2, at: 0.03 });
+    this.play('knock', 0.9, 1 + i * 0.12);
+    this.play('ding', 0.4, semitones(i * 4), 0.03);
   }
 
   /** Rising shimmer before the reveal. */
   riser(): void {
     if (!this.ready('riser')) return;
-    this.noiseBurst(0.6, 600, 0.14, 5000);
-    this.tone({ freq: 300, to: 1400, dur: 0.6, type: 'sine', vol: 0.12 });
+    this.play('riser', 0.8, 1.6);
   }
 
   // ---- plumbing ------------------------------------------------------------
 
-  private ctx(): AudioContext | null {
-    const mgr = this.game?.sound as Phaser.Sound.WebAudioSoundManager | undefined;
-    return mgr && 'context' in mgr ? (mgr.context as AudioContext) : null;
-  }
-
   /** False when muted, paused, not unlocked yet, or the same sound just played. */
   private ready(key: string): boolean {
-    const ctx = this.ctx();
-    if (!ctx || !this.out || ctx.state !== 'running') return false;
-    if (Platform.isPaused || !Platform.isAudioEnabled() || this.game?.sound.mute) return false;
+    const sound = this.game?.sound;
+    if (!sound || sound.locked || sound.mute || Platform.isPaused || !Platform.isAudioEnabled()) return false;
     const now = performance.now();
     const gap = MIN_GAP_MS[key] ?? 0;
     if (now - (this.last[key] ?? -1e9) < gap) return false;
@@ -254,44 +215,10 @@ class SfxImpl {
     return true;
   }
 
-  private setGain(v: number): void {
-    const ctx = this.ctx();
-    if (ctx && this.out) this.out.gain.setTargetAtTime(v, ctx.currentTime, 0.01);
-  }
-
-  private tone({ freq, to = freq, dur, type = 'sine', vol = 0.2, at = 0, attack = 0.005 }: Tone): void {
-    const ctx = this.ctx()!;
-    const t = ctx.currentTime + at;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, t);
-    if (to !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + attack);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g).connect(this.out!);
-    osc.start(t);
-    osc.stop(t + dur + 0.02);
-  }
-
-  private noiseBurst(dur: number, freq: number, vol: number, toFreq = freq): void {
-    const ctx = this.ctx()!;
-    if (!this.noise) return;
-    const t = ctx.currentTime;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noise;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(freq, t);
-    if (toFreq !== freq) filter.frequency.exponentialRampToValueAtTime(toFreq, t + dur);
-    filter.Q.value = 1.2;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(filter).connect(g).connect(this.out!);
-    src.start(t, Math.random() * 0.5);
-    src.stop(t + dur + 0.02);
+  /** `rate` changes pitch and speed together; `delay` is in seconds. */
+  private play(key: FileKey, volume: number, rate = 1, delay = 0): void {
+    // A file that failed to load must never break the game.
+    if (this.game?.cache.audio.exists(key)) this.game.sound.play(key, { volume: volume * SFX_VOLUME, rate, delay });
   }
 }
 

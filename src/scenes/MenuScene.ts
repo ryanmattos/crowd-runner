@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH, SCENES } from '../config';
+import { Sfx } from '../audio/Sfx';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
 import { playerLevelOf, SKINS, UPGRADES, skinById, upgradeCost } from '../meta/economy';
@@ -76,6 +77,7 @@ export class MenuScene extends Phaser.Scene {
     }
     this.tweens.add({ targets: play, scale: 1.06, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
 
+    Sfx.startMusic();
     if (!announcedReady) {
       announcedReady = true;
       Platform.gameReady();

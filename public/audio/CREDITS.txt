@@ -1,0 +1,12 @@
+All audio in this folder is CC0 1.0 (public domain dedication): commercial use
+allowed, no credit required. Files were trimmed, leveled and encoded to mp3.
+
+music.mp3
+  "Battle Theme A" by cynicmusic
+  https://opengameart.org/content/battle-theme-a
+
+shoot.mp3
+  Kenney sound packs, https://kenney.nl/assets
+
+Everything else
+  SFX Kit by Wyzowl, https://github.com/wyzowl/sfx-kit
