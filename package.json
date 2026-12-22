@@ -8,9 +8,12 @@
     "build": "tsc --noEmit && vite build && node scripts/check-bundle.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "balance": "node scripts/balance.mjs"
+    "balance": "node scripts/balance.mjs",
+    "dev:playgama": "vite --mode playgama",
+    "build:playgama": "tsc --noEmit && vite build --mode playgama && node scripts/check-bundle.mjs dist-playgama"
   },
   "dependencies": {
+    "@playgama/bridge": "^2.5.3",
     "phaser": "4.2.1"
   },
   "devDependencies": {

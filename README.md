@@ -1,6 +1,6 @@
 # Crowd Runner
 
-Hyper-casual crowd runner for **YouTube Playables**, built with **Phaser 4** + **TypeScript** + **Vite**.
+Hyper-casual crowd runner for **YouTube Playables** and **Playgama**, built with **Phaser 4** + **TypeScript** + **Vite**.
 
 ## Scripts
 
@@ -8,6 +8,7 @@ Hyper-casual crowd runner for **YouTube Playables**, built with **Phaser 4** + *
 npm install
 npm run dev        # local dev server (uses the local SDK fallback)
 npm run build      # typecheck + production build + Playables bundle check
+npm run build:playgama  # Playgama build in dist-playgama/ (dev:playgama to run it locally)
 npm run preview    # serve dist/
 npm run balance    # bot-simulated difficulty curve + coin economy (add `-- 50` for more levels)
 ```
@@ -21,7 +22,9 @@ names, files ≥ 30 MiB or absolute asset paths, and warns on files ≥ 512 KiB.
 src/
   main.ts                 Phaser game config, SDK-driven pause/resume and audio
   config.ts               resolution, colors, scene keys, reward ids
-  platform/Platform.ts    YouTube Playables SDK wrapper with local fallback
+  platform/Platform.ts    picks the host backend at build time
+  platform/PlatformImpl.ts      YouTube Playables SDK wrapper with local fallback
+  platform/PlaygamaPlatform.ts  Playgama Bridge SDK backend
   platform/ytgame.d.ts    SDK typings
   save/SaveManager.ts     versioned save data + migrations
   run/levelGen.ts         seeded level generator: gates, saws, holes, enemy crowds, ladder
@@ -48,6 +51,24 @@ src/
   `isAudioEnabled`). Phaser's Page Visibility handlers are removed.
 - No network calls other than the SDK. `base: './'` keeps every path relative.
 - Rewarded ads can be unavailable, so every reward button must work when the ad returns `false`.
+
+## Playgama build
+
+`npm run build:playgama` swaps the YouTube SDK for the Playgama Bridge
+(`@playgama/bridge`); zip the contents of `dist-playgama/` with `index.html` at
+the root. The config is `playgama/playgama-bridge-config.json`. Rules it follows
+(wiki.playgama.com, Game Requirements):
+
+- The Bridge initializes before the game; `game_ready` goes out on the menu.
+- Saves only through `bridge.storage`. Pause and mute follow the Bridge events,
+  which also cover ads and a hidden page.
+- An interstitial is requested after every run; the Bridge limits how often one
+  shows. Rewarded buttons hide where the host has no rewarded ads.
+- A mute button (menu and run) that is remembered. YouTube builds don't show it.
+- The canvas fills any window shape: scenes keep the 540x960 column centered
+  (`ui/view.ts`) and backgrounds reach the edges.
+- Still open: Playgama rejects sound synthesized in code and wants background
+  music, so `audio/Sfx.ts` needs recorded files (ogg/mp3) before submission.
 
 ## A level
 

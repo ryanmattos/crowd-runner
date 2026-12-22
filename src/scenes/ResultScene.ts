@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { COLORS, GAME_WIDTH, REWARD_IDS, SCENES } from '../config';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
-import { makeButton } from '../ui/Button';
+import { addIcon, makeButton } from '../ui/Button';
 import { Sfx } from '../audio/Sfx';
 import { playerLevelOf, UPGRADES, UPGRADE_IDS } from '../meta/economy';
 import { fmt, fmtMult } from '../util/format';
@@ -11,6 +11,7 @@ import type { RunResult } from './RunScene';
 
 const FONT = 'Arial Black, Arial, sans-serif';
 
+/** Only for hosts that leave ad pacing to the game. */
 const INTERSTITIAL_EVERY = 3;
 
 export class ResultScene extends Phaser.Scene {
@@ -93,13 +94,13 @@ export class ResultScene extends Phaser.Scene {
         bestScore: Math.max(s.bestScore, count),
         level: won ? s.level + 1 : s.level,
       });
-      if (won && s.level % INTERSTITIAL_EVERY === 0) await Platform.requestInterstitialAd();
+      if (Platform.pacesInterstitials || (won && s.level % INTERSTITIAL_EVERY === 0)) await Platform.requestInterstitialAd();
       this.scene.start(again ? SCENES.run : SCENES.menu);
     };
 
-    const hasAd = won && reward > 0;
+    const hasAd = won && reward > 0 && Platform.rewardedSupported;
     if (hasAd) {
-      const ad = makeButton(this, cx, 640, '▶ x3 COINS', 0xffb000, async () => {
+      const ad = makeButton(this, cx, 640, 'WATCH AD: x3', 0xffb000, async () => {
         if (this.claimed) return;
         const ok = await Platform.requestRewardedAd(REWARD_IDS.resultMultiplier);
         if (ok) {
@@ -110,11 +111,13 @@ export class ResultScene extends Phaser.Scene {
           await finish(3);
         }
       }, 360);
+      addIcon(this, ad, 360, 'icon_ad', 1.1);
       this.tweens.add({ targets: ad, scale: 1.05, duration: 520, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
     }
 
     // Play again right away (the next level after a win), or go home.
-    const again = makeButton(this, cx, hasAd ? 760 : 700, won ? 'NEXT LEVEL ▶' : '↻ PLAY AGAIN', won ? 0x19d98b : 0xff3d9a, () => void finish(1, true), 380);
+    const again = makeButton(this, cx, hasAd ? 760 : 700, won ? 'NEXT LEVEL' : 'PLAY AGAIN', won ? 0x19d98b : 0xff3d9a, () => void finish(1, true), 380);
+    addIcon(this, again, 380, won ? 'icon_next' : 'icon_retry', 1);
     if (!hasAd) this.tweens.add({ targets: again, scale: 1.06, duration: 560, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
     makeButton(this, cx, hasAd ? 875 : 820, 'HOME', 0x7a5cff, () => void finish(1), 220);
   }

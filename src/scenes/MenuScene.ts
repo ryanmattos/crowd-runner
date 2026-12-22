@@ -8,6 +8,7 @@ import { biomeOf } from '../run/biomes';
 import { biomeTitle } from '../ui/BiomeTitle';
 import { makeButton } from '../ui/Button';
 import { makeCoinCounter } from '../ui/CoinCounter';
+import { makeMuteButton } from '../ui/MuteButton';
 import { addBloom, backdrop, glow, gradText, NEON, pulse } from '../ui/Fx';
 
 let announcedReady = false;
@@ -43,6 +44,8 @@ export class MenuScene extends Phaser.Scene {
     biomeTitle(this, cx, 480, biome, 26);
 
     makeCoinCounter(this, GAME_WIDTH - 16, 50, coins);
+
+    makeMuteButton(this, GAME_WIDTH - 46, 118);
 
     // Player level badge + XP bar, top left.
     const pl = playerLevelOf(xp);

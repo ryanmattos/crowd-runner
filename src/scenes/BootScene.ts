@@ -1,7 +1,9 @@
 import Phaser from 'phaser';
 import { COLORS, GAME_HEIGHT, GAME_WIDTH, SCENES } from '../config';
+import { applyMute } from '../audio/mute';
 import { Platform } from '../platform/Platform';
 import { SaveManager } from '../save/SaveManager';
+import { fitView } from '../ui/view';
 import { makeFxTextures, shade } from '../ui/fxTextures';
 
 /**
@@ -15,6 +17,7 @@ export class BootScene extends Phaser.Scene {
   }
 
   create(): void {
+    fitView(this);
     const bar = this.add.rectangle(GAME_WIDTH / 2 - 150, GAME_HEIGHT / 2, 0, 16, COLORS.crowd).setOrigin(0, 0.5);
     this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, 304, 20).setStrokeStyle(2, 0xffffff, 0.6);
 
@@ -29,8 +32,11 @@ export class BootScene extends Phaser.Scene {
     this.makeTextures();
     makeFxTextures(this);
     bar.width = 150;
+    Platform.loadingProgress(50);
     await SaveManager.load();
+    applyMute(this.game);
     bar.width = 300;
+    Platform.loadingProgress(100);
     this.scene.start(SCENES.menu);
   }
 
@@ -236,6 +242,37 @@ export class BootScene extends Phaser.Scene {
     orb('drop_might', 0xd42a55, glyphs.might);
     orb('drop_recruit', 0x1fb377, glyphs.recruit);
     orb('drop_swift', 0xd9a800, glyphs.swift);
+
+    // White UI icons.
+    const icon = (key: string, draw: () => void) => {
+      g.clear().fillStyle(0xffffff).lineStyle(4, 0xffffff);
+      draw();
+      g.generateTexture(key, 36, 36);
+    };
+    const speaker = () => g.fillRect(4, 13, 7, 10).fillTriangle(8, 18, 19, 7, 19, 29);
+    icon('icon_sound', () => {
+      speaker();
+      g.beginPath().arc(19, 18, 6, -0.9, 0.9).strokePath().beginPath().arc(19, 18, 12, -0.9, 0.9).strokePath();
+    });
+    icon('icon_muted', () => {
+      speaker();
+      g.lineBetween(23, 13, 32, 23).lineBetween(32, 13, 23, 23);
+    });
+    // A video screen with a play mark: "this button shows an ad".
+    icon('icon_ad', () => {
+      g.strokeRoundedRect(3, 6, 30, 24, 5).fillTriangle(14, 12, 14, 24, 25, 18);
+    });
+    icon('icon_next', () => g.fillTriangle(8, 6, 8, 30, 29, 18));
+    icon('icon_retry', () => {
+      g.beginPath().arc(18, 19, 11, -0.6, 4.4).strokePath().fillTriangle(20, 13, 32, 15, 29, 4);
+    });
+
+    // Tutorial hand (index finger up).
+    g.clear().fillStyle(0xffffff).lineStyle(4, 0x1a0633);
+    g.fillRoundedRect(18, 4, 14, 44, 7).strokeRoundedRect(18, 4, 14, 44, 7);
+    g.fillRoundedRect(4, 34, 50, 38, 14).strokeRoundedRect(4, 34, 50, 38, 14);
+    g.fillRect(20, 28, 10, 14);
+    g.generateTexture('hand', 58, 76);
 
     // Rocket projectile (points up).
     g.clear().fillStyle(0xffffff).fillTriangle(6, 0, 0, 8, 12, 8).fillRect(1, 8, 10, 12).fillStyle(0xff8a1f).fillTriangle(0, 14, -1, 22, 4, 18).fillTriangle(12, 14, 13, 22, 8, 18);
