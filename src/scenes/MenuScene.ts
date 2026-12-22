@@ -6,6 +6,7 @@ import { SaveManager } from '../save/SaveManager';
 import { playerLevelOf, SKINS, UPGRADES, skinById, upgradeCost } from '../meta/economy';
 import { fmt } from '../util/format';
 import { biomeOf } from '../run/biomes';
+import { heroFront, SHOW_ART } from '../ui/characters';
 import { biomeTitle } from '../ui/BiomeTitle';
 import { makeButton } from '../ui/Button';
 import { makeCoinCounter } from '../ui/CoinCounter';
@@ -59,13 +60,12 @@ export class MenuScene extends Phaser.Scene {
     // A little crowd in the equipped skin, so a new skin shows up right away.
     const skin = skinById(SaveManager.state.skin);
     const tint = skin.color;
-    pulse(this, glow(this, cx, 572, tint, 10, 0.55).setDisplaySize(260, 130));
-    for (let i = 0; i < 9; i++) {
-      const r = 14 * Math.sqrt(i);
-      const a = i * 2.39996;
-      const runner = this.add.image(cx + Math.cos(a) * r * 1.4, 560 + Math.sin(a) * r * 0.7, skin.shape).setTint(tint).setScale(1.3);
-      this.tweens.add({ targets: runner, y: runner.y - 6, duration: 260, yoyo: true, repeat: -1, delay: i * 40 });
-    }
+    pulse(this, glow(this, cx, 572, tint, 10, 0.55).setDisplaySize(340, 150));
+    const lineup = [[-104, 556, 1.5], [104, 556, 1.5], [-55, 566, 1.8], [55, 566, 1.8], [0, 576, 2.2]];
+    lineup.forEach(([dx, y, size], i) => {
+      const runner = this.add.image(cx + dx, y, heroFront(skin.id)).setScale(size * SHOW_ART);
+      this.tweens.add({ targets: runner, y: y - 8, duration: 300, yoyo: true, repeat: -1, delay: i * 90, ease: 'Sine.easeOut' });
+    });
 
     const play = makeButton(this, cx, GAME_HEIGHT - 280, 'PLAY', 0x2ee59d, () => this.scene.start(SCENES.run));
     const shop = makeButton(this, cx, GAME_HEIGHT - 165, 'SHOP', 0x7a5cff, () => this.scene.start(SCENES.shop), 240);

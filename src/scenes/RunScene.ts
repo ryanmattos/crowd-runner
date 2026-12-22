@@ -62,6 +62,7 @@ import { fmt, fmtMult } from '../util/format';
 import { SaveManager } from '../save/SaveManager';
 import { Sfx } from '../audio/Sfx';
 import { makeMuteButton } from '../ui/MuteButton';
+import { BOSS_ART, bossKey, enemyKey, heroBack, RUN_ART, runPose } from '../ui/characters';
 import { fitView } from '../ui/view';
 import { Platform } from '../platform/Platform';
 import { addBloom, glow, gradText, setGradient } from '../ui/Fx';
@@ -158,11 +159,11 @@ const BOSS_FIGHT_MS = 2300;
 const SLASHES = 12;
 const RINGS = 6;
 /** How each enemy type looks and moves. `unit`: people per visible sprite. */
-const ENEMY_STYLE: Record<EnemyType, { tint: number; tex: string; unit: number; spacing: number; max: number; chaseFrom: number; chaseRate: number; label: string }> = {
-  soldier: { tint: COLORS.bad, tex: 'runner', unit: 1, spacing: SPACING, max: 60, chaseFrom: 420, chaseRate: 3, label: '#ffd0dc' },
-  brute: { tint: 0xb3243f, tex: 'brute', unit: 5, spacing: 24, max: 24, chaseFrom: 0, chaseRate: 0, label: '#ff9fb4' },
-  runner: { tint: 0xff9a3c, tex: 'runner', unit: 1, spacing: SPACING, max: 60, chaseFrom: 760, chaseRate: 5.5, label: '#ffd2a0' },
-  shooter: { tint: 0xc04bff, tex: 'runner', unit: 1, spacing: SPACING + 2, max: 30, chaseFrom: 0, chaseRate: 0, label: '#e6b8ff' },
+const ENEMY_STYLE: Record<EnemyType, { color: number; unit: number; spacing: number; max: number; chaseFrom: number; chaseRate: number; label: string }> = {
+  soldier: { color: COLORS.bad, unit: 1, spacing: SPACING, max: 60, chaseFrom: 420, chaseRate: 3, label: '#ffd0dc' },
+  brute: { color: 0xb3243f, unit: 5, spacing: 24, max: 24, chaseFrom: 0, chaseRate: 0, label: '#ff9fb4' },
+  runner: { color: 0xff9a3c, unit: 1, spacing: SPACING, max: 60, chaseFrom: 760, chaseRate: 5.5, label: '#ffd2a0' },
+  shooter: { color: 0xc04bff, unit: 1, spacing: SPACING + 2, max: 30, chaseFrom: 0, chaseRate: 0, label: '#e6b8ff' },
 };
 
 const FONT = 'Arial Black, Arial, sans-serif';
@@ -831,8 +832,10 @@ export class RunScene extends Phaser.Scene {
     const elite = !!def.elite;
     const grow = elite ? 1.18 : 1;
     for (let i = 0; i < visible; i++) {
-      const img = this.add.image(0, -100, st.tex).setTint(st.tint).setFlipY(def.type !== 'brute').setDepth(5);
-      img.setScale((def.type === 'shooter' ? 1.15 : def.type === 'brute' ? 1.25 : 1) * grow);
+      // Whoever stands lower on the screen is closer, so draw them on top.
+      const depth = 5 + Math.sin(i * GOLDEN) * Math.sqrt(i) * 0.02;
+      const img = this.add.image(0, -100, enemyKey(def.type), 0).setDepth(depth);
+      img.setScale((def.type === 'shooter' ? 1.15 : def.type === 'brute' ? 1.35 : 1) * grow * RUN_ART);
       sprites.push(img);
     }
     const icon = (elite ? '★ ' : '') + (def.type === 'brute' ? '■ ' : def.type === 'runner' ? '» ' : def.type === 'shooter' ? '◎ ' : '');
@@ -856,7 +859,7 @@ export class RunScene extends Phaser.Scene {
     }
     const enemy: Enemy = { def, count: def.count, x: def.x, sprites, label, done: false, reload: 600, elite, acc: 0, ring, tag };
     this.enemies.push(enemy);
-    this.enemyGlows.set(enemy, glow(this, 0, -200, elite ? ELITE_GOLD : st.tint, 120, 0.45).setDepth(4).setVisible(false));
+    this.enemyGlows.set(enemy, glow(this, 0, -200, elite ? ELITE_GOLD : st.color, 120, 0.45).setDepth(4).setVisible(false));
   }
 
   private enemyRadius(e: Enemy): number {
@@ -868,14 +871,14 @@ export class RunScene extends Phaser.Scene {
     const tint = this.view.biome.edge;
     const aura = this.scroll(glow(this, GAME_WIDTH / 2, 0, tint, 420, 0.5).setDepth(6), def.y + 120);
     this.tweens.add({ targets: aura, scale: aura.scale * 1.12, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-    const sprite = this.scroll(this.add.image(GAME_WIDTH / 2, 0, 'boss').setTint(tint).setOrigin(0.5, 0.95).setScale(1.5).setDepth(7), def.y);
+    const sprite = this.scroll(this.add.image(GAME_WIDTH / 2, 0, bossKey(this.view.biome.id)).setOrigin(0.5, 0.95).setScale(BOSS_ART).setDepth(7), def.y);
     const shock = this.scroll(this.add.image(GAME_WIDTH / 2, 0, 'ring').setTint(0xff4f7b).setAlpha(0).setDepth(6), def.y);
     const barBg = this.scroll(this.add.rectangle(GAME_WIDTH / 2, 0, 260, 22, 0x000000, 0.6).setStrokeStyle(3, 0xffffff).setDepth(20), def.y + 290);
     const lag = this.scroll(this.add.rectangle(GAME_WIDTH / 2 - 128, 0, 256, 16, 0xffffff).setOrigin(0, 0.5).setDepth(21), def.y + 290);
     const bar = this.scroll(this.add.rectangle(GAME_WIDTH / 2 - 128, 0, 256, 16, 0xff3d6e).setOrigin(0, 0.5).setDepth(21), def.y + 290);
     const barGlow = this.add.image(0, 0, 'glow').setTint(0xff3d6e).setDisplaySize(60, 60).setBlendMode(Phaser.BlendModes.ADD).setDepth(22).setAlpha(0);
     const label = this.scroll(gradText(this, GAME_WIDTH / 2, 0, `BOSS  ${fmt(def.hp)}`, { size: 30, top: '#ffffff', bottom: '#ff8fb0' }).setDepth(21), def.y + 326);
-    this.tweens.add({ targets: sprite, scaleY: 1.58, scaleX: 1.46, duration: 420, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    this.tweens.add({ targets: sprite, scaleY: BOSS_ART * 1.05, scaleX: BOSS_ART * 0.97, duration: 420, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
     this.boss = { def, hp: def.hp, sprite, barBg, bar, lag, barGlow, aura, label, shock, slamClock: 0, done: false, acc: 0 };
   }
 
@@ -923,7 +926,7 @@ export class RunScene extends Phaser.Scene {
       const stayers: Phaser.GameObjects.Image[] = [];
       for (let k = 0; k < STAYERS_PER_STEP; k++) {
         const sx = GAME_WIDTH / 2 + (k - (STAYERS_PER_STEP - 1) / 2) * ((w - 60) / STAYERS_PER_STEP);
-        const img = this.add.image(sx, 0, this.skin.shape).setTint(this.crowdColor).setVisible(false).setDepth(4);
+        const img = this.add.image(sx, 0, heroBack(this.skin.id), 1).setScale(RUN_ART).setVisible(false).setDepth(4);
         stayers.push(this.scroll(img, mid - 30));
       }
       this.steps.push({ trackY, mult: step.mult, cost: step.cost, stayers, band });
@@ -932,9 +935,11 @@ export class RunScene extends Phaser.Scene {
 
   private buildCrowd(): void {
     for (let i = 0; i < MAX_VISIBLE; i++) {
-      this.runners.push(this.add.image(0, 0, this.skin.shape).setTint(this.crowdColor).setVisible(false).setDepth(6));
+      // Slots never move, so the draw order (lower on screen = on top) is fixed.
+      const depth = 6.5 + Math.sin(i * GOLDEN) * Math.sqrt(i) * 0.02;
+      this.runners.push(this.add.image(0, 0, heroBack(this.skin.id), 1).setVisible(false).setDepth(depth));
     }
-    if (this.skin.shape === 'runner_ghost') this.runners.forEach((r) => r.setAlpha(0.8));
+    if (this.skin.id === 'ghost') this.runners.forEach((r) => r.setAlpha(0.8));
     // Epic and legendary skins leave a glowing trail.
     this.trail = null;
     if (this.skin.trail) {
@@ -966,7 +971,7 @@ export class RunScene extends Phaser.Scene {
     }
     this.rays = this.add.image(0, 0, 'rays').setBlendMode(Phaser.BlendModes.ADD).setDepth(10).setVisible(false);
     for (let i = 0; i < GHOSTS; i++) {
-      this.ghosts.push(this.add.image(0, 0, this.skin.shape).setVisible(false).setDepth(7));
+      this.ghosts.push(this.add.image(0, 0, heroBack(this.skin.id), 1).setVisible(false).setDepth(7));
     }
     const pop = (tint: number) =>
       this.add
@@ -1272,20 +1277,20 @@ export class RunScene extends Phaser.Scene {
     const g = this.ghosts[this.ghostIdx];
     this.ghostIdx = (this.ghostIdx + 1) % GHOSTS;
     this.tweens.killTweensOf(g);
-    g.setPosition(x, y).setVisible(true).setAlpha(1).setScale(1).setAngle(0).setTint(this.crowdColor);
+    g.setPosition(x, y).setVisible(true).setAlpha(1).setScale(RUN_ART).setAngle(0).clearTint();
     if (how === 'burn' || how === 'zap') {
       g.setTint(how === 'burn' ? 0xff7a1a : 0xff5cf0);
       this.sparks.explode(how === 'burn' ? 4 : 7, x, y);
       Sfx.pop();
-      this.tweens.add({ targets: g, y: y - 26, scaleX: 0.4, alpha: 0, duration: 260, onComplete: () => g.setVisible(false) });
+      this.tweens.add({ targets: g, y: y - 26, scaleX: 0.4 * RUN_ART, alpha: 0, duration: 260, onComplete: () => g.setVisible(false) });
     } else if (how === 'fall') {
       Sfx.fall();
-      this.tweens.add({ targets: g, scale: 0.15, alpha: 0.2, angle: 180, duration: 320, ease: 'Quad.In', onComplete: () => g.setVisible(false) });
+      this.tweens.add({ targets: g, scale: 0.15 * RUN_ART, alpha: 0.2, angle: 180, duration: 320, ease: 'Quad.In', onComplete: () => g.setVisible(false) });
     } else {
       this.popBlue.explode(6, x, y);
       this.sparks.explode(5, x, y);
       Sfx.pop();
-      this.tweens.add({ targets: g, scale: 1.6, alpha: 0, duration: 180, onComplete: () => g.setVisible(false) });
+      this.tweens.add({ targets: g, scale: 1.6 * RUN_ART, alpha: 0, duration: 180, onComplete: () => g.setVisible(false) });
     }
   }
 
@@ -1391,6 +1396,7 @@ export class RunScene extends Phaser.Scene {
       const rad = spacing * Math.sqrt(i);
       const a = i * GOLDEN;
       s.setVisible(true).setPosition(e.x + Math.cos(a) * rad, ey + Math.sin(a) * rad * FLATTEN + Math.sin(t * (e.def.type === 'runner' ? 20 : 11) + i) * jog);
+      runPose(s, t, i * 1.7, e.def.type === 'runner' ? 16 : 10);
     }
     const top = ey - spacing * Math.sqrt(visible) * FLATTEN - 34;
     e.label.setText((e.label.getData('icon') as string) + fmt(e.count)).setPosition(e.x, top);
@@ -1417,17 +1423,19 @@ export class RunScene extends Phaser.Scene {
     // formation looks loose. The squash scales the whole crowd at once on top.
     const ks = this.easeRates;
     for (let j = 0; j < ks.length; j++) ks[j] = 1 - Math.exp(-(11 + j) * dt);
+    const running = this.phase === 'run' || this.phase === 'ladder';
     for (let i = 0; i < visible; i++) {
       const k = ks[(i * 7) % ks.length];
       const slotX = this.curX[i] / wasWide;
       const slotY = this.curY[i] / wasDeep;
       this.curX[i] = (slotX + (this.tgtX[i] - slotX) * k) * wide;
       this.curY[i] = (slotY + (this.tgtY[i] - slotY) * k) * deep;
-      const bob = this.phase === 'run' || this.phase === 'ladder' ? Math.sin(time / 90 + i) * 2 : 0;
-      this.runners[i].setPosition(this.cx + this.curX[i], PLAYER_Y + this.curY[i] + bob).setScale(giant);
+      const bob = running ? Math.sin(time / 90 + i) * 2 : 0;
+      this.runners[i].setPosition(this.cx + this.curX[i], PLAYER_Y + this.curY[i] + bob).setScale(giant * RUN_ART);
+      runPose(this.runners[i], time / 1000, i * 1.7);
     }
     const mid = this.cx;
-    this.counterText.setPosition(mid, PLAYER_Y - rad * FLATTEN * deep - 44);
+    this.counterText.setPosition(mid, PLAYER_Y - rad * FLATTEN * deep - (this.power === 'giant' ? 66 : 50));
     const gs = (rad * 2 + 90) * (this.power === 'giant' ? 1.5 : 1);
     this.crowdGlow
       .setVisible(visible > 0)
@@ -1800,7 +1808,7 @@ export class RunScene extends Phaser.Scene {
       this.popBlue.explode(4, midX + Phaser.Math.Between(-20, 20), midY + 8);
       this.popRed.explode(4, midX + Phaser.Math.Between(-20, 20), midY - 8);
       this.sparks.explode(4, midX + Phaser.Math.Between(-30, 30), midY);
-      this.clashFx(midX, midY, ENEMY_STYLE[e.def.type].tint);
+      this.clashFx(midX, midY, ENEMY_STYLE[e.def.type].color);
       this.layoutCrowd();
       this.cameras.main.shake(40, 0.003 + this.fightProgress() * 0.004);
       Sfx.clash();
@@ -1824,7 +1832,7 @@ export class RunScene extends Phaser.Scene {
         this.zoomTo(1, 260);
         this.burst.setParticleTint(COLORS.bad);
         this.burst.explode(30, e.x, ey);
-        this.koFx(e.x, ey, ENEMY_STYLE[e.def.type].tint, 1);
+        this.koFx(e.x, ey, ENEMY_STYLE[e.def.type].color, 1);
         this.cameras.main.shake(160, 0.008);
         Sfx.battleWin();
         this.showCombo(e.def.type === 'brute' ? 'SMASHED!' : Phaser.Utils.Array.GetRandom(['CRUSHED!', 'K.O.!', 'REKT!', 'EZ!']), '#ff5cf0');
@@ -2536,8 +2544,9 @@ export class RunScene extends Phaser.Scene {
       this.popBlue.explode(3, hx, by - 20);
       this.sparks.explode(4, hx, hy);
       this.clashFx(hx, hy, this.view.biome.edge);
-      b.sprite.setTint(0xffffff);
-      this.time.delayedCall(30, () => b.sprite.setTint(this.view.biome.edge));
+      // A brief brightening, not a white-out: hits land many times a second.
+      b.sprite.setTint(0x505050).setTintMode(Phaser.TintModes.ADD);
+      this.time.delayedCall(30, () => b.sprite.clearTint().setTintMode(Phaser.TintModes.MULTIPLY));
       // Damage numbers pop off the boss every few hits.
       this.hitAcc += k;
       if (this.fightTicks % 6 === 0) {
@@ -2560,7 +2569,7 @@ export class RunScene extends Phaser.Scene {
     if (b.slamClock >= BOSS_SLAM_MS) {
       b.slamClock = 0;
       // Ground slam: squash, shockwave, a chunk of the crowd goes flying.
-      this.tweens.add({ targets: b.sprite, scaleY: 1.2, scaleX: 1.7, duration: 90, yoyo: true });
+      this.tweens.add({ targets: b.sprite, scaleY: BOSS_ART * 0.8, scaleX: BOSS_ART * 1.13, duration: 90, yoyo: true });
       b.shock.setAlpha(1).setScale(1, FLATTEN);
       this.ring(GAME_WIDTH / 2, by, 0xff3d6e, 7, 480);
       this.screenFlash(0xff3d6e, 0.25);
@@ -2591,7 +2600,7 @@ export class RunScene extends Phaser.Scene {
     this.tweens.add({ targets: [b.sprite, b.bar, b.barBg, b.label, b.lag, b.barGlow, b.aura], alpha: 0, duration: 300 });
     this.koFx(GAME_WIDTH / 2, by - 80, this.view.biome.edge, 1.8);
     this.tweens.killTweensOf(b.sprite);
-    this.tweens.add({ targets: b.sprite, scale: 2.4, angle: 25, duration: 300 });
+    this.tweens.add({ targets: b.sprite, scale: BOSS_ART * 1.6, angle: 25, duration: 300 });
     this.flashText('BOSS DOWN!', 0.75);
     Sfx.jackpot();
 
@@ -2637,7 +2646,7 @@ export class RunScene extends Phaser.Scene {
     for (let k = 0; k < shown; k++) {
       const s = step.stayers[k];
       s.setVisible(true).setScale(0);
-      this.tweens.add({ targets: s, scale: 1, duration: 160, delay: k * 20, ease: 'Back.Out' });
+      this.tweens.add({ targets: s, scale: RUN_ART, duration: 160, delay: k * 20, ease: 'Back.Out' });
     }
     this.changeCount(this.count - step.cost, true);
     this.multiplier = step.mult;

@@ -256,8 +256,6 @@ export interface SkinDef {
   name: string;
   rarity: Rarity;
   color: number;
-  /** Runner texture: body shape. */
-  shape: 'runner' | 'runner_ninja' | 'runner_robot' | 'runner_zombie' | 'runner_ghost' | 'runner_king';
   /** Particle trail behind the crowd (epic and legendary). */
   trail?: number;
   ability: SkinAbility;
@@ -272,17 +270,17 @@ export interface SkinDef {
 }
 
 export const SKINS: SkinDef[] = [
-  { id: 'classic', name: 'CLASSIC', rarity: 'common', color: 0x3ee6ff, shape: 'runner', ability: {}, perk: 'No bonus', price: 0 },
-  { id: 'lime', name: 'LIME', rarity: 'common', color: 0x9dff3e, shape: 'runner', ability: { start: 1.15 }, perk: '+15% start crowd', price: 300 },
-  { id: 'bubblegum', name: 'BUBBLEGUM', rarity: 'common', color: 0xff7ad9, shape: 'runner', ability: { xp: 1.25 }, perk: '+25% XP', price: 700 },
-  { id: 'sunset', name: 'SUNSET', rarity: 'rare', color: 0xff9a3e, shape: 'runner', ability: { power: 'clone' }, perk: 'Starts with CLONE x2', price: 0, ads: 3 },
-  { id: 'ninja', name: 'NINJA', rarity: 'rare', color: 0x6a7095, shape: 'runner_ninja', ability: { crit: 0.1 }, perk: '+10% crit chance', price: 2500 },
-  { id: 'robot', name: 'ROBOT', rarity: 'rare', color: 0xb8c4d6, shape: 'runner_robot', ability: { power: 'shield' }, perk: 'Starts with SHIELD', price: 0, chestOnly: true },
-  { id: 'zombie', name: 'ZOMBIE', rarity: 'epic', color: 0x7fc65a, shape: 'runner_zombie', trail: 0x7dff3a, ability: { convert: 0.25 }, perk: '25% of beaten foes join', price: 0, chestOnly: true },
-  { id: 'ghost', name: 'GHOST', rarity: 'epic', color: 0xf2f2ff, shape: 'runner_ghost', trail: 0xc9d4ff, ability: { holeSafe: 0.5 }, perk: 'Half float over holes', price: 9000 },
-  { id: 'clover', name: 'CLOVER', rarity: 'epic', color: 0x2ee59d, shape: 'runner', trail: 0x2ee59d, ability: { luck: 5 }, perk: '+5 LUCK', price: 0, chestOnly: true },
-  { id: 'gold', name: 'GOLD', rarity: 'legendary', color: 0xffd23f, shape: 'runner', trail: 0xffd23f, ability: { coins: 1.5 }, perk: '+50% coins', price: 25000 },
-  { id: 'king', name: 'KING', rarity: 'legendary', color: 0xff4f7b, shape: 'runner_king', trail: 0xffd23f, ability: { power: 'random', start: 1.2 }, perk: 'Power-up + 20% crowd', price: 0, chestOnly: true },
+  { id: 'classic', name: 'CLASSIC', rarity: 'common', color: 0x3ee6ff, ability: {}, perk: 'No bonus', price: 0 },
+  { id: 'lime', name: 'LIME', rarity: 'common', color: 0x9dff3e, ability: { start: 1.15 }, perk: '+15% start crowd', price: 300 },
+  { id: 'bubblegum', name: 'BUBBLEGUM', rarity: 'common', color: 0xff7ad9, ability: { xp: 1.25 }, perk: '+25% XP', price: 700 },
+  { id: 'sunset', name: 'SUNSET', rarity: 'rare', color: 0xff9a3e, ability: { power: 'clone' }, perk: 'Starts with CLONE x2', price: 0, ads: 3 },
+  { id: 'ninja', name: 'NINJA', rarity: 'rare', color: 0x6a7095, ability: { crit: 0.1 }, perk: '+10% crit chance', price: 2500 },
+  { id: 'robot', name: 'ROBOT', rarity: 'rare', color: 0xb8c4d6, ability: { power: 'shield' }, perk: 'Starts with SHIELD', price: 0, chestOnly: true },
+  { id: 'zombie', name: 'ZOMBIE', rarity: 'epic', color: 0x7fc65a, trail: 0x7dff3a, ability: { convert: 0.25 }, perk: '25% of beaten foes join', price: 0, chestOnly: true },
+  { id: 'ghost', name: 'GHOST', rarity: 'epic', color: 0xf2f2ff, trail: 0xc9d4ff, ability: { holeSafe: 0.5 }, perk: 'Half float over holes', price: 9000 },
+  { id: 'clover', name: 'CLOVER', rarity: 'epic', color: 0x2ee59d, trail: 0x2ee59d, ability: { luck: 5 }, perk: '+5 LUCK', price: 0, chestOnly: true },
+  { id: 'gold', name: 'GOLD', rarity: 'legendary', color: 0xffd23f, trail: 0xffd23f, ability: { coins: 1.5 }, perk: '+50% coins', price: 25000 },
+  { id: 'king', name: 'KING', rarity: 'legendary', color: 0xff4f7b, trail: 0xffd23f, ability: { power: 'random', start: 1.2 }, perk: 'Power-up + 20% crowd', price: 0, chestOnly: true },
 ];
 
 export const DEFAULT_SKIN = SKINS[0].id;
