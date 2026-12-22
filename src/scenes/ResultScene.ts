@@ -83,18 +83,22 @@ export class ResultScene extends Phaser.Scene {
 
     if (won) Platform.sendScore(count);
 
-    /** Saves the run, then goes to the next run (`again`) or back to the menu. */
-    const finish = async (multiplier: number, again = false) => {
+    // Bank the run right away: closing the page on this screen must not lose it.
+    // The XP bar above already read the old XP.
+    const before = SaveManager.state;
+    const banked = SaveManager.update({
+      coins: before.coins + reward,
+      xp: before.xp + xp,
+      bestScore: Math.max(before.bestScore, count),
+      level: won ? before.level + 1 : before.level,
+    });
+
+    /** Goes to the next run (`again`) or back to the menu. */
+    const leave = async (again: boolean) => {
       if (this.claimed) return;
       this.claimed = true;
-      const s = SaveManager.state;
-      await SaveManager.update({
-        coins: s.coins + reward * multiplier,
-        xp: s.xp + xp,
-        bestScore: Math.max(s.bestScore, count),
-        level: won ? s.level + 1 : s.level,
-      });
-      if (Platform.pacesInterstitials || (won && s.level % INTERSTITIAL_EVERY === 0)) await Platform.requestInterstitialAd();
+      await banked;
+      if (Platform.pacesInterstitials || (won && before.level % INTERSTITIAL_EVERY === 0)) await Platform.requestInterstitialAd();
       this.scene.start(again ? SCENES.run : SCENES.menu);
     };
 
@@ -102,24 +106,30 @@ export class ResultScene extends Phaser.Scene {
     if (hasAd) {
       const ad = makeButton(this, cx, 640, 'WATCH AD: x3', 0xffb000, async () => {
         if (this.claimed) return;
-        const ok = await Platform.requestRewardedAd(REWARD_IDS.resultMultiplier);
-        if (ok) {
-          this.tweens.killTweensOf(coinsText);
-          this.countUp(coinsText, reward, reward * 3, 0);
-          this.celebrate();
-          await new Promise((r) => this.time.delayedCall(900, r));
-          await finish(3);
+        // Locks the other buttons, so the bonus can't be skipped by accident.
+        this.claimed = true;
+        if (!(await Platform.requestRewardedAd(REWARD_IDS.resultMultiplier))) {
+          this.claimed = false;
+          return;
         }
+        await banked;
+        const saved = SaveManager.update({ coins: SaveManager.state.coins + reward * 2 });
+        this.tweens.killTweensOf(coinsText);
+        this.countUp(coinsText, reward, reward * 3, 0);
+        this.celebrate();
+        await Promise.all([saved, new Promise((r) => this.time.delayedCall(900, r))]);
+        // No interstitial here: the player has just watched an ad.
+        this.scene.start(SCENES.menu);
       }, 360);
       addIcon(this, ad, 360, 'icon_ad', 1.1);
       this.tweens.add({ targets: ad, scale: 1.05, duration: 520, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
     }
 
     // Play again right away (the next level after a win), or go home.
-    const again = makeButton(this, cx, hasAd ? 760 : 700, won ? 'NEXT LEVEL' : 'PLAY AGAIN', won ? 0x19d98b : 0xff3d9a, () => void finish(1, true), 380);
+    const again = makeButton(this, cx, hasAd ? 760 : 700, won ? 'NEXT LEVEL' : 'PLAY AGAIN', won ? 0x19d98b : 0xff3d9a, () => void leave(true), 380);
     addIcon(this, again, 380, won ? 'icon_next' : 'icon_retry', 1);
     if (!hasAd) this.tweens.add({ targets: again, scale: 1.06, duration: 560, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-    makeButton(this, cx, hasAd ? 875 : 820, 'HOME', 0x7a5cff, () => void finish(1), 220);
+    makeButton(this, cx, hasAd ? 875 : 820, 'HOME', 0x7a5cff, () => void leave(false), 220);
   }
 
   /**
@@ -161,9 +171,10 @@ export class ResultScene extends Phaser.Scene {
     const lines = [`LEVEL UP! LV ${to}`, '+8% crowd · +5% coins'];
     if (unlocked.length) lines.push(`NEW PERK: ${unlocked.join(', ')}`);
     const t = this.add
-      .text(GAME_WIDTH / 2, y + 30, lines.join('\n'), {
+      // Three lines have to fit above the first button.
+      .text(GAME_WIDTH / 2, y + 16, lines.join('\n'), {
         fontFamily: FONT,
-        fontSize: '24px',
+        fontSize: '22px',
         color: '#7ef0ff',
         align: 'center',
         stroke: '#000000',
