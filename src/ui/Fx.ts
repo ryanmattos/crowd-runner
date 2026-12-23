@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { GAME_WIDTH } from '../config';
+import { Quality } from './quality';
 import { fitView } from './view';
 
 /**
@@ -7,8 +8,7 @@ import { fitView } from './view';
  * halos, shine sweeps and animated neon backdrops.
  *
  * Bloom is the only effect with a real per-frame GPU cost (a few blur passes
- * at 540x960). It switches itself off for the rest of the session if the
- * frame rate drops, so low-end phones keep 60 fps.
+ * at 540x960), so it is off while the game runs with light visuals (quality.ts).
  */
 
 export const FONT = 'Arial Black, Arial, sans-serif';
@@ -24,11 +24,9 @@ export const NEON = {
   red: 0xff3d6e,
 } as const;
 
-let bloomAllowed = true;
-
 /** Camera bloom: bright things (text, glows, particles) bleed light. */
 export function addBloom(scene: Phaser.Scene, strength = 0.8, threshold = 0.62): void {
-  if (!bloomAllowed || scene.game.renderer.type !== Phaser.WEBGL) return;
+  if (scene.game.renderer.type !== Phaser.WEBGL) return;
   const fx = Phaser.Actions.AddEffectBloom(scene.cameras.main, {
     threshold,
     blurRadius: 2,
@@ -37,20 +35,7 @@ export function addBloom(scene: Phaser.Scene, strength = 0.8, threshold = 0.62):
     blendAmount: strength,
   })[0];
   if (!fx) return;
-  // Watch the frame rate for a few seconds; drop bloom if the device struggles.
-  let slow = 0;
-  const timer = scene.time.addEvent({
-    delay: 500,
-    repeat: 9,
-    callback: () => {
-      if (scene.game.loop.actualFps < 48) slow++;
-      if (slow >= 3) {
-        bloomAllowed = false;
-        fx.parallelFilters.active = false;
-        timer.remove();
-      }
-    },
-  });
+  Quality.follow(scene, (lite) => (fx.parallelFilters.active = !lite));
 }
 
 export interface GradTextOpts {
@@ -79,6 +64,15 @@ export function gradText(scene: Phaser.Scene, x: number, y: number, text: string
   t.setShadow(0, o.shadowY ?? Math.max(3, Math.round(o.size / 12)), o.shadow ?? '#000000', 0, true, true);
   setGradient(t, o.top, o.bottom);
   return t;
+}
+
+/** Runs several text changes but draws the text once: each draw is slow on phones. */
+export function batchText(t: Phaser.GameObjects.Text, change: () => void): void {
+  t.updateText = () => t;
+  change();
+  // Uncovers the real method again.
+  delete (t as { updateText?: unknown }).updateText;
+  t.updateText();
 }
 
 /** Re-apply a vertical gradient (call again after setText changes the height). */
@@ -166,6 +160,7 @@ export function backdrop(scene: Phaser.Scene, top: number, bottom: number, accen
     .setDepth(-9);
   scene.tweens.add({ targets: rays, angle: 360, duration: 40000, repeat: -1 });
 
+  const extras: { setVisible(v: boolean): unknown }[] = [];
   accent.forEach((c, i) => {
     const b = glow(scene, Phaser.Math.Between(view.left + 60, view.right - 60), 200 + i * 260, c, 520, 0.22).setDepth(-9);
     scene.tweens.add({
@@ -177,9 +172,10 @@ export function backdrop(scene: Phaser.Scene, top: number, bottom: number, accen
       repeat: -1,
       ease: 'Sine.easeInOut',
     });
+    extras.push(b);
   });
 
-  scene.add
+  const sparkles = scene.add
     .particles(0, 0, 'sparkle', {
       emitZone: { type: 'random', source: twinkle, quantity: 1 } as Phaser.Types.GameObjects.Particles.EmitZoneData,
       scale: { start: 0, end: 0.6, ease: 'Sine.easeInOut' },
@@ -190,6 +186,11 @@ export function backdrop(scene: Phaser.Scene, top: number, bottom: number, accen
       blendMode: 'ADD',
     })
     .setDepth(-8);
+  extras.push(sparkles);
+  Quality.follow(scene, (lite) => {
+    extras.forEach((o) => o.setVisible(!lite));
+    sparkles.emitting = !lite;
+  });
 }
 
 function hex(c: number): string {

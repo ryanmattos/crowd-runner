@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH } from '../config';
+import { Quality } from '../ui/quality';
 import { fitView } from '../ui/view';
 import type { BiomeDef } from './biomes';
 
@@ -91,8 +92,10 @@ export class BiomeView {
         },
         quantity: 1,
       }) as Phaser.Types.GameObjects.Particles.EmitZoneData;
-    const add = (cfg: Phaser.Types.GameObjects.Particles.ParticleEmitterConfig, z: Phaser.Types.GameObjects.Particles.EmitZoneData) =>
-      this.scene.add.particles(0, 0, 'dot', { ...cfg, emitZone: z }).setDepth(12);
+    const add = (cfg: Phaser.Types.GameObjects.Particles.ParticleEmitterConfig, z: Phaser.Types.GameObjects.Particles.EmitZoneData) => {
+      const p = this.scene.add.particles(0, 0, 'dot', { ...cfg, emitZone: z }).setDepth(12);
+      Quality.follow(this.scene, (lite) => p.setFrequency((cfg.frequency as number) * (lite ? 3 : 1)));
+    };
     switch (this.biome.id) {
       case 'neon': // drifting neon motes
         add({ speedY: { min: 80, max: 200 }, scale: { start: 0.4, end: 0 }, alpha: 0.6, lifespan: 2400, frequency: 140, tint: [0xff5cf0, 0x5cf3ff], blendMode: 'ADD' }, zone(-0.02, 0.01));

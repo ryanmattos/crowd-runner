@@ -25,10 +25,6 @@ export class PlaygamaPlatform extends PlatformImpl {
     return true;
   }
 
-  override get pacesInterstitials(): boolean {
-    return true;
-  }
-
   override get rewardedSupported(): boolean {
     return this.bridge.advertisement.isRewardedSupported;
   }
@@ -95,15 +91,19 @@ export class PlaygamaPlatform extends PlatformImpl {
     ).then(() => earned);
   }
 
-  /** The Bridge enforces the minimum time between ads, so just ask. */
-  override async requestInterstitialAd(): Promise<void> {
+  override async requestInterstitialAd(): Promise<boolean> {
     const ads = this.bridge.advertisement;
-    if (!ads.isInterstitialSupported) return;
+    if (!ads.isInterstitialSupported) return false;
+    let opened = false;
     await this.runAd(
       EVENT_NAME.INTERSTITIAL_STATE_CHANGED,
       () => ads.showInterstitial('level_end'),
       () => ads.interstitialState,
+      (state) => {
+        if (state === INTERSTITIAL_STATE.OPENED) opened = true;
+      },
     );
+    return opened;
   }
 
   // Both ad types share the loading/opened/closed/failed state names.

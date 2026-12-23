@@ -8,6 +8,7 @@ import { MenuScene } from './scenes/MenuScene';
 import { ResultScene } from './scenes/ResultScene';
 import { RunScene } from './scenes/RunScene';
 import { ShopScene } from './scenes/ShopScene';
+import { Quality } from './ui/quality';
 
 async function start(): Promise<void> {
   await Platform.init();
@@ -26,15 +27,26 @@ async function start(): Promise<void> {
     autoFocus: false,
     disableContextMenu: true,
     input: { activePointers: 2 },
+    // Edge smoothing costs phones a lot and sprites don't need it.
+    render: { antialiasGL: false },
+    // By default Phaser counts every frame as 1/60 s for two seconds after each
+    // start or resume. At 30 fps (iPhone Low Power Mode) that is slow motion.
+    fps: { panicMax: 0 },
     scene: [BootScene, MenuScene, RunScene, ResultScene, ShopScene],
   });
 
   // Phaser pauses itself on the Page Visibility API by default. Playables
   // forbids that, so drop those handlers and let the SDK drive pause/resume
-  // (Playgama's SDK reports a hidden page as a pause).
-  const handlers = game as unknown as { onHidden: () => void; onVisible: () => void };
-  game.events.off(Phaser.Core.Events.HIDDEN, handlers.onHidden, game);
-  game.events.off(Phaser.Core.Events.VISIBLE, handlers.onVisible, game);
+  // (Playgama's SDK reports a hidden page as a pause). Also drop the blur one:
+  // without focus, common inside a host page, it brings the slow motion back.
+  // Phaser adds them after READY, so this has to wait for the first step.
+  const handlers = game as unknown as { onHidden: () => void; onVisible: () => void; onBlur: () => void };
+  game.events.once(Phaser.Core.Events.PRE_STEP, () => {
+    game.events.off(Phaser.Core.Events.HIDDEN, handlers.onHidden, game);
+    game.events.off(Phaser.Core.Events.VISIBLE, handlers.onVisible, game);
+    game.events.off(Phaser.Core.Events.BLUR, handlers.onBlur, game);
+  });
+  Quality.init(game);
   game.events.once(Phaser.Core.Events.READY, () => {
     game.sound.pauseOnBlur = false;
     applyMute(game);
