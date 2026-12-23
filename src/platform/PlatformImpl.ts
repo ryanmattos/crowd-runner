@@ -47,11 +47,6 @@ export class PlatformImpl {
     return false;
   }
 
-  /** The host limits how often interstitials show, so ask at every break. */
-  get pacesInterstitials(): boolean {
-    return false;
-  }
-
   /** False where the host has no rewarded ads at all: hide the reward buttons. */
   get rewardedSupported(): boolean {
     return true;
@@ -194,13 +189,15 @@ export class PlatformImpl {
     return false;
   }
 
-  async requestInterstitialAd(): Promise<void> {
+  /** Resolves once the ad is over; true if one may have been shown. */
+  async requestInterstitialAd(): Promise<boolean> {
     const yt = sdk();
-    if (!yt) return;
+    if (!yt) return false;
     try {
       await yt.ads.requestInterstitialAd();
+      return true;
     } catch {
-      /* no ad available */
+      return false; // no ad available
     }
   }
 

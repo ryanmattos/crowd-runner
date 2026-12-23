@@ -11,8 +11,8 @@ import type { RunResult } from './RunScene';
 
 const FONT = 'Arial Black, Arial, sans-serif';
 
-/** Only for hosts that leave ad pacing to the game. */
-const INTERSTITIAL_EVERY = 3;
+/** Levels to finish between two interstitials: always more than 5. */
+const INTERSTITIAL_EVERY = 6;
 
 export class ResultScene extends Phaser.Scene {
   private result!: RunResult;
@@ -91,14 +91,19 @@ export class ResultScene extends Phaser.Scene {
       xp: before.xp + xp,
       bestScore: Math.max(before.bestScore, count),
       level: won ? before.level + 1 : before.level,
+      winsSinceAd: before.winsSinceAd + (won ? 1 : 0),
     });
+    let watched = false;
 
     /** Goes to the next run (`again`) or back to the menu. */
     const leave = async (again: boolean) => {
       if (this.claimed) return;
       this.claimed = true;
       await banked;
-      if (Platform.pacesInterstitials || (won && before.level % INTERSTITIAL_EVERY === 0)) await Platform.requestInterstitialAd();
+      // Never right after a rewarded ad: it waits for the next win instead.
+      if (won && !watched && SaveManager.state.winsSinceAd >= INTERSTITIAL_EVERY && (await Platform.requestInterstitialAd())) {
+        await SaveManager.update({ winsSinceAd: 0 });
+      }
       this.scene.start(again ? SCENES.run : SCENES.menu);
     };
 
@@ -117,9 +122,13 @@ export class ResultScene extends Phaser.Scene {
         this.tweens.killTweensOf(coinsText);
         this.countUp(coinsText, reward, reward * 3, 0);
         this.celebrate();
-        await Promise.all([saved, new Promise((r) => this.time.delayedCall(900, r))]);
-        // No interstitial here: the player has just watched an ad.
-        this.scene.start(SCENES.menu);
+        await saved;
+        // The bonus pays once. The player stays here and picks where to go.
+        watched = true;
+        this.tweens.killTweensOf(ad);
+        ad.disableInteractive();
+        this.tweens.add({ targets: ad, scale: 0, duration: 200, ease: 'Back.In', onComplete: () => ad.destroy() });
+        this.claimed = false;
       }, 360);
       addIcon(this, ad, 360, 'icon_ad', 1.1);
       this.tweens.add({ targets: ad, scale: 1.05, duration: 520, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });

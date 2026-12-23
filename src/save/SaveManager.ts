@@ -8,7 +8,7 @@ import { Platform } from '../platform/Platform';
  * whenever the shape changes. Keep the JSON well under 500 KiB.
  */
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 export interface SaveData {
   version: number;
@@ -27,6 +27,8 @@ export interface SaveData {
   skinAds: Record<string, number>;
   /** Player turned the sound off with the in-game button. */
   muted: boolean;
+  /** Levels won since the last interstitial ad. */
+  winsSinceAd: number;
 }
 
 function defaults(): SaveData {
@@ -41,6 +43,7 @@ function defaults(): SaveData {
     skin: DEFAULT_SKIN,
     skinAds: {},
     muted: false,
+    winsSinceAd: 0,
   };
 }
 
@@ -69,7 +72,8 @@ function migrate(raw: AnySave): SaveData {
     data.version = 3;
   }
   // v3 -> v4: mute button. The default below fills it.
-  // Future: if (from < 5) { ...; data.version = 5; }
+  // v4 -> v5: wins since the last interstitial. The default below fills it.
+  // Future: if (from < 6) { ...; data.version = 6; }
 
   return sanitize({ ...defaults(), ...data, version: SAVE_VERSION } as SaveData);
 }
@@ -100,6 +104,7 @@ function sanitize(d: SaveData): SaveData {
     skin: skins.includes(d.skin) ? d.skin : DEFAULT_SKIN,
     skinAds,
     muted: d.muted === true,
+    winsSinceAd: num(d.winsSinceAd, 0, 0),
   };
 }
 

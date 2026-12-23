@@ -65,7 +65,8 @@ import { makeMuteButton } from '../ui/MuteButton';
 import { BOSS_ART, bossKey, enemyKey, heroBack, RUN_ART, runPose } from '../ui/characters';
 import { fitView } from '../ui/view';
 import { Platform } from '../platform/Platform';
-import { addBloom, glow, gradText, setGradient } from '../ui/Fx';
+import { addBloom, batchText, glow, gradText, setGradient } from '../ui/Fx';
+import { Quality } from '../ui/quality';
 import { biomeTitle } from '../ui/BiomeTitle';
 import { css, shade } from '../ui/fxTextures';
 
@@ -139,6 +140,8 @@ const GOLDEN = Math.PI * (3 - Math.sqrt(5));
  */
 const STEER_OMEGA = 22; // how tightly the crowd follows the finger (rad/s, no overshoot)
 const STEER_OMEGA_ICE = 5;
+const TAP_MS = 250; // held longer than this is a drag, not a tap
+const TAP_SLOP = 14; // px the finger may wander during a tap
 const JELLY_MAX = 0.54; // width lost at full speed
 const JELLY_FULL_SPEED = 1200; // crowd px/s that gives the full squash
 const JELLY_OMEGA = 17; // wobble speed (rad/s)
@@ -438,6 +441,8 @@ export class RunScene extends Phaser.Scene {
   private hurt!: Phaser.GameObjects.Rectangle;
   private dustZone = new Phaser.Geom.Rectangle(-20, 0, 40, 4);
   private comboText!: Phaser.GameObjects.Text;
+  /** The counter is showing a color other than its own. */
+  private counterPainted = false;
   /** Hit-stop: while > 0 the run is frozen for a beat to sell an impact. */
   private freezeMs = 0;
   /** Good gates in a row. */
@@ -473,6 +478,7 @@ export class RunScene extends Phaser.Scene {
     this.crits = 0;
     this.jackpots = 0;
     this.crowdX = this.targetX = this.cx = GAME_WIDTH / 2;
+    this.counterPainted = false;
     this.crowdVel = this.squash = this.squashVel = 0;
     this.distance = 0;
     this.elapsed = 0;
@@ -573,13 +579,35 @@ export class RunScene extends Phaser.Scene {
 
     // Not p.worldX: that one also moves with the camera's zoom punches.
     const worldX = (p: Phaser.Input.Pointer) => p.x + this.cameras.main.scrollX;
-    const steer = (p: Phaser.Input.Pointer) => {
+    // Holding or dragging moves the crowd by as much as the finger moves, from
+    // wherever it touched down, so lifting the finger and grabbing again
+    // elsewhere never yanks the crowd. A quick tap sends the crowd there.
+    let finger = -1;
+    let lastX = 0;
+    let moved = 0;
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer, over: unknown[]) => {
+      if (over.length) return; // the sound button
+      finger = p.id;
+      lastX = worldX(p);
+      moved = 0;
+    });
+    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      if (!p.isDown || p.id !== finger) return;
+      const dx = worldX(p) - lastX;
+      lastX += dx;
+      moved += Math.abs(dx);
+      // Stops where the crowd does, so turning back at a wall answers at once.
+      const half = Math.max(30, Math.min(ROAD_W / 2 - 20, this.crowdRadius()));
+      this.targetX = Phaser.Math.Clamp(this.targetX + dx, ROAD_LEFT + half, ROAD_RIGHT - half);
+    });
+    const release = (p: Phaser.Input.Pointer) => {
+      if (p.id !== finger) return;
+      finger = -1;
+      if (moved > TAP_SLOP || p.getDuration() > TAP_MS) return;
       this.targetX = Phaser.Math.Clamp(worldX(p), ROAD_LEFT + 30, ROAD_RIGHT - 30);
     };
-    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      if (p.isDown) steer(p);
-    });
-    this.input.on('pointerdown', steer);
+    this.input.on('pointerup', release);
+    this.input.on('pointerupoutside', release);
 
     this.layoutCrowd();
     for (let i = 0; i < MAX_VISIBLE; i++) {
@@ -1102,6 +1130,10 @@ export class RunScene extends Phaser.Scene {
       this.hurt.setSize(v.width, v.height);
       this.flash.setSize(v.width, v.height);
     });
+    Quality.follow(this, (lite) => {
+      this.dust.setFrequency(lite ? 110 : 40);
+      this.trail?.setFrequency(lite ? 60 : 25);
+    });
     this.bigText = gradText(this, GAME_WIDTH / 2, 170, ' ', { size: 96, top: '#fff6b0', bottom: '#ff8a1f', strokeThickness: 12, shadowY: 8 })
       .setDepth(30)
       .setVisible(false);
@@ -1198,13 +1230,21 @@ export class RunScene extends Phaser.Scene {
   private punchCounter(scale: number, color: string): void {
     this.tweens.killTweensOf(this.counterText);
     this.counterText.setScale(1);
-    if (color !== '#ffffff') setGradient(this.counterText, '#ffe0e8', color);
+    const paint = color !== '#ffffff';
+    // Repaints only on a change: drawing text is slow on phones.
+    if (paint) setGradient(this.counterText, '#ffe0e8', color);
+    else if (this.counterPainted) setGradient(this.counterText, '#ffffff', '#bdf6ff');
+    this.counterPainted = paint;
     this.tweens.add({
       targets: this.counterText,
       scale,
       yoyo: true,
       duration: 120,
-      onComplete: () => setGradient(this.counterText, '#ffffff', '#bdf6ff'),
+      onComplete: () => {
+        if (!this.counterPainted) return;
+        this.counterPainted = false;
+        setGradient(this.counterText, '#ffffff', '#bdf6ff');
+      },
     });
   }
 
@@ -2719,7 +2759,8 @@ export class RunScene extends Phaser.Scene {
     const t = this.floaters[this.floaterIdx];
     this.floaterIdx = (this.floaterIdx + 1) % FLOATERS;
     this.tweens.killTweensOf(t);
-    t.setText(text).setColor(color).setFontSize(size).setPosition(x + Phaser.Math.Between(-12, 12), y).setVisible(true).setAlpha(1).setScale(0.3);
+    batchText(t, () => t.setText(text).setColor(color).setFontSize(size));
+    t.setPosition(x + Phaser.Math.Between(-12, 12), y).setVisible(true).setAlpha(1).setScale(0.3);
     this.tweens.add({ targets: t, scale: 1, duration: 140, ease: 'Back.Out' });
     this.tweens.add({ targets: t, y: y - 90, alpha: 0, delay: 160, duration: 560, ease: 'Quad.In', onComplete: () => t.setVisible(false) });
   }
